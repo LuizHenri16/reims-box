@@ -915,13 +915,16 @@ HTML_PAGE = r"""<!doctype html>
       }
       .nav-btn {
         width: auto;
-        min-width: 66px;
-        height: 50px;
-        border-radius: 16px;
+        min-width: 58px;
+        flex: 1;
+        height: 52px;
+        border-radius: 15px;
         display: flex;
         flex-direction: column;
+        align-items: center;
+        justify-content: center;
         gap: 3px;
-        padding: 6px 10px;
+        padding: 5px 4px;
       }
       .nav-btn span.lbl {
         display: block;
@@ -972,19 +975,19 @@ HTML_PAGE = r"""<!doctype html>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
           <span class="lbl">Início</span>
         </button>
-        <button class="nav-btn" data-tab="vms" onclick="switchTab('vms')" title="VMs">
+        <button class="nav-btn" data-tab="vms" onclick="switchTab('vms')" title="Máquinas Virtuais">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="12" rx="2"/><path d="M6 20h12M12 16v4"/></svg>
           <span class="lbl">VMs</span>
-        </button>
-        <button class="nav-btn" data-tab="create" onclick="switchTab('create')" title="Criar VM">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
-          <span class="lbl">Criar</span>
         </button>
         <button class="nav-btn" data-tab="audio" onclick="switchTab('audio'); loadAudio()" title="Áudio & Equalizador">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
           <span class="lbl">Áudio</span>
         </button>
-        <button class="nav-btn" data-tab="logs" onclick="switchTab('logs')" title="Logs & Diagnóstico">
+        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); checkUpdate(false)" title="Sistema & Atualizações">
+          <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span class="lbl">Sistema</span>
+        </button>
+        <button class="nav-btn" data-tab="logs" onclick="switchTab('logs')" title="Diagnóstico & Logs">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
           <span class="lbl">Logs</span>
         </button>
@@ -1034,7 +1037,7 @@ HTML_PAGE = r"""<!doctype html>
           <h1 id="pageTitle">ReimsBox</h1>
           <p id="pageSub">Visão em tempo real · Debian 13 + KVM + Vulkan</p>
         </div>
-        <span id="updBadge" class="status-pill warn" style="display:none;cursor:pointer" onclick="switchTab('logs')" title="Atualização disponível"><span class="dot"></span>Atualização</span>
+        <span id="updBadge" class="status-pill warn" style="display:none;cursor:pointer" onclick="switchTab('system'); checkUpdate(false)" title="Atualização disponível"><span class="dot"></span>Atualização</span>
         <span id="taskBadge" class="status-pill"><span id="taskDot" class="dot"></span><span id="taskText">Ocioso</span></span>
       </header>
 
@@ -1407,9 +1410,33 @@ HTML_PAGE = r"""<!doctype html>
         </div>
       </section>
 
-      <!-- LOGS -->
-      <section id="tab-logs" class="section">
+      <!-- SISTEMA -->
+      <section id="tab-system" class="section">
         <div class="dash-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Atualizações do ReimsBox</h2>
+                <p class="card-sub" id="sysVersionTxt">Verificando versão...</p>
+              </div>
+              <button class="btn sm" onclick="withLoading(this, () => checkUpdate(true))">
+                <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+                Verificar
+              </button>
+            </div>
+            <div class="btn-row">
+              <button class="btn primary sm" onclick="withLoading(this, () => runReimsUpdate(false))">
+                <svg class="ico-pop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+                Atualizar ReimsBox
+              </button>
+              <button class="btn sm" onclick="withLoading(this, () => runReimsUpdate(true))">Atualizar + reims-ctl</button>
+            </div>
+            <div class="callout" style="margin-top:12px">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <div>O painel reinicia sozinho ao finalizar (~5s). Requer que o repositório seja um clone Git.</div>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-head">
               <div>
@@ -1419,10 +1446,10 @@ HTML_PAGE = r"""<!doctype html>
             </div>
             <div class="btn-row">
               <select id="vkIcdSelect" style="flex:1"></select>
-              <button class="btn primary sm" onclick="saveGpuIcd()">Aplicar</button>
+              <button class="btn primary sm" onclick="withLoading(this, saveGpuIcd)">Aplicar</button>
             </div>
             <div class="note" style="margin-top:10px;font-size:.78rem;color:var(--muted)">
-              Útil em PCs com vídeo integrado + placa dedicada (ex.: Ryzen 5600G + RTX 4060). Vale no próximo start da VM.
+              Ideal em PCs com iGPU + placa dedicada (ex.: Ryzen 5600G + RTX 4060). Vale no próximo start da VM.
             </div>
           </div>
 
@@ -1439,11 +1466,33 @@ HTML_PAGE = r"""<!doctype html>
               <button class="btn danger sm" id="removePinBtn" style="display:none" onclick="clearPin()">Remover</button>
             </div>
             <div class="note" style="margin-top:10px;font-size:.78rem;color:var(--muted)">
-              Se esquecer o PIN, rode no SSH: <code>reimsbox --clear-pin &amp;&amp; sudo systemctl restart reims-panel</code>.
+              Recuperação no SSH: <code>reimsbox --clear-pin &amp;&amp; sudo systemctl restart reims-panel</code>.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Energia do Host</h2>
+                <p class="card-sub">Reiniciar ou desligar o Debian diretamente</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn sm" onclick="hostPower('reboot')">
+                <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+                Reiniciar host
+              </button>
+              <button class="btn danger sm" onclick="hostPower('poweroff')">
+                <svg class="ico-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
+                Desligar host
+              </button>
             </div>
           </div>
         </div>
+      </section>
 
+      <!-- LOGS -->
+      <section id="tab-logs" class="section">
         <div class="card">
           <div class="card-head">
             <div>
@@ -1541,8 +1590,9 @@ HTML_PAGE = r"""<!doctype html>
       overview: ['ReimsBox', 'Visão em tempo real · Debian 13 + KVM + Vulkan'],
       vms: ['Máquinas Virtuais', 'Gerencie, ligue ou ajuste CPU, RAM e disco'],
       create: ['Criar Nova VM', 'Escolha o macOS (Sequoia ou Tahoe) e os recursos'],
-      audio: ['Áudio & Equalizador', 'Perfis PipeWire, volume, saída e EQ de 5 bandas'],
-      logs: ['Diagnóstico & Logs', 'reims-ctl doctor, Vulkan e console ao vivo']
+      audio: ['Áudio & Equalizador', 'Perfis PipeWire, volume, latência, teste e EQ'],
+      system: ['Sistema', 'Atualizações, GPU Vulkan, segurança e energia'],
+      logs: ['Diagnóstico & Logs', 'reims-ctl doctor, Vulkan, USB e console ao vivo']
     };
 
     let selectedOs = 'sequoia';
