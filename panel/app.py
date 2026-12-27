@@ -5,15 +5,20 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
+import math
 import os
 import platform
 import re
 import secrets
 import shutil
+import struct
 import subprocess
+import tempfile
 import threading
 import time
+import wave
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1306,6 +1311,10 @@ HTML_PAGE = r"""<!doctype html>
               <input id="volRange" type="range" min="0" max="150" value="100" oninput="volVal.textContent=this.value+'%'" onchange="setVolume()">
               <div class="btn-row" style="margin-top:10px">
                 <button class="btn sm" id="muteBtn" onclick="toggleMute()">Mudo / Ativar</button>
+                <button class="btn mint sm" onclick="withLoading(this, testSound)">
+                  <svg class="ico-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                  Testar som
+                </button>
                 <span class="status-pill" id="audioStatusPill"><span class="dot"></span><span id="audioStatusTxt">Verificando...</span></span>
               </div>
             </div>
@@ -1951,6 +1960,16 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ toggle_mute: true })
       });
       loadAudio();
+    }
+
+    async function testSound() {
+      const r = await fetch('/api/audio/test', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+      const d = await r.json();
+      if (!r.ok) return toast(d.error || 'Falha ao testar áudio', 'err');
+      toast(d.message || 'Som de teste enviado!');
     }
 
     async function applySink() {
@@ -2738,6 +2757,46 @@ def list_vulkan_icds() -> dict[str, Any]:
     return {"selected": selected or "auto", "icds": icds}
 
 
+def play_test_chime() -> tuple[bool, str]:
+    """Gera um chime estereo suave (0.45s, C5 -> E5 -> G5) e toca via paplay/aplay."""
+    player = shutil.which("paplay", path=ENV["PATH"]) or shutil.which("aplay", path=ENV["PATH"])
+    if not player:
+        return False, "Instale pulseaudio-utils (paplay) ou alsa-utils (aplay)."
+    sr = 48000
+    dur = 0.45
+    n_frames = int(sr * dur)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        frames = bytearray()
+        for i in range(n_frames):
+            t = i / sr
+            freq = 523.25 if t < 0.14 else (659.25 if t < 0.28 else 783.99)
+            env = min(1.0, (t % 0.14) / 0.012) * math.exp(-7.0 * (t % 0.14 if t < 0.28 else max(0.0, t - 0.28)))
+            val = int(max(-1.0, min(1.0, math.sin(2.0 * math.pi * freq * t) * 0.28 * env)) * 32767)
+            frames.extend(struct.pack("<hh", val, val))
+        wf.writeframes(bytes(frames))
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+            tf.write(buf.getvalue())
+            tmp_path = tf.name
+        res = subprocess.run([player, tmp_path], env=ENV, capture_output=True, text=True, timeout=6, check=False)
+        if res.returncode != 0:
+            return False, f"Falha ao reproduzir: {(res.stderr or res.stdout).strip()}"
+        return True, "Chime de teste reproduzido!"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, str(exc)
+    finally:
+        if tmp_path and Path(tmp_path).exists():
+            try:
+                Path(tmp_path).unlink()
+            except OSError:
+                pass
+
+
 def get_quantum() -> int:
     if PIPEWIRE_LATENCY_CONF.exists():
         try:
@@ -3473,6 +3532,14 @@ class PanelHandler(BaseHTTPRequestHandler):
                 _UPDATE_CACHE["ts"] = 0.0
                 _UPDATE_CACHE["data"] = None
             self.send_json({"ok": True, "message": "Atualização iniciada! Reconectando em alguns segundos..."})
+            return
+
+        if path == "/api/audio/test":
+            ok, msg = play_test_chime()
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.send_json({"ok": True, "message": msg})
             return
 
         if path == "/api/audio/volume":
