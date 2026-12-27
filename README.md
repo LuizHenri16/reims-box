@@ -213,4 +213,12 @@ http://<IP_DO_HOST>:8088
 
 ## Créditos e base tecnológica
 
-Construído em cima do ecossistema aberto **`reims-vgpu`** (`steelbrain/reims-vgpu`), **QEMU/KVM**, **PipeWire**, **`labwc`** e **Debian 13**.
+Construído em cima do ecossistema aberto **`reims-vgpu`** (`steelbrain/reims-vgpu`, licenciado sob `GPL-2.0-or-later OR LGPL-3.0-or-later`), **QEMU/KVM**, **PipeWire**, **`labwc`** e **Debian 13**.
+
+---
+
+## Licença
+
+Este projeto é distribuído sob a licença **[GNU GPL v3.0 ou posterior](LICENSE)** (`GPL-3.0-or-later`).
+
+> **Nota:** o repositório e a ISO do **ReimsBox** não incluem nenhum software proprietário da Apple nem copiam código do `reims-vgpu` — os componentes de terceiros são obtidos diretamente de seus respectivos repositórios oficiais durante a instalação.
