@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" width="960" height="220" role="img" aria-label="ReimsBox — macOS VM Appliance">
+  <defs>
+    <radialGradient id="gAmber" cx="85%" cy="15%" r="55%">
+      <stop offset="0%" stop-color="#f0a94c" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#141517" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gMint" cx="14%" cy="88%" r="55%">
+      <stop offset="0%" stop-color="#86efac" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#141517" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="0" y="0" width="960" height="220" rx="22" fill="#141517"/>
+  <rect x="0" y="0" width="960" height="220" rx="22" fill="url(#gAmber)"/>
+  <rect x="0" y="0" width="960" height="220" rx="22" fill="url(#gMint)"/>
+  <rect x="1" y="1" width="958" height="218" rx="21" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="2"/>
+
+  <!-- Icon mark -->
+  <rect x="44" y="64" width="68" height="68" rx="18" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1.5"/>
+  <rect x="72" y="79" width="12" height="38" rx="3" fill="#e9f59d"/>
+  <rect x="59" y="92" width="38" height="12" rx="3" fill="#e9f59d"/>
+
+  <!-- Title & subtitle -->
+  <text x="134" y="98" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="42" font-weight="700" fill="#f3f4f6" letter-spacing="-1">ReimsBox</text>
+  <text x="134" y="128" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="16" fill="#9ca3af">Appliance leve Debian 13 + KVM + reims-vgpu para VMs macOS Sequoia &amp; Tahoe</text>
+
+  <!-- Feature pills -->
+  <rect x="44" y="158" width="136" height="30" rx="15" fill="#86efac" fill-opacity="0.13" stroke="#86efac" stroke-opacity="0.30"/>
+  <text x="112" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#86efac">Intel · AMD · NVIDIA</text>
+
+  <rect x="190" y="158" width="118" height="30" rx="15" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="249" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">Kernel 7.3+ KVM</text>
+
+  <rect x="318" y="158" width="122" height="30" rx="15" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="379" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">labwc + Tap-to-Click</text>
+
+  <rect x="450" y="158" width="130" height="30" rx="15" fill="#f0a94c" fill-opacity="0.12" stroke="#f0a94c" stroke-opacity="0.30"/>
+  <text x="515" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#f0a94c">Painel Mobile + EQ</text>
+
+  <rect x="590" y="158" width="118" height="30" rx="15" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="649" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">CLI Interativa</text>
+
+  <rect x="718" y="158" width="108" height="30" rx="15" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="772" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">GRUB Custom</text>
+
+  <!-- Right decorative meter -->
+  <rect x="852" y="66" width="64" height="64" rx="16" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.09"/>
+  <rect x="866" y="102" width="8" height="16" rx="3" fill="#86efac"/>
+  <rect x="880" y="90" width="8" height="28" rx="3" fill="#f0a94c"/>
+  <rect x="894" y="80" width="8" height="38" rx="3" fill="#e9f59d"/>
+</svg>

@@ -1,8 +1,20 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="ReimsBox — macOS VM Appliance" width="100%" />
+</p>
+
 # ReimsBox — Appliance leve Debian 13 para VMs macOS
 
 Transforme qualquer **desktop ou notebook x86-64** (**Intel**, **AMD Radeon** ou **NVIDIA RTX / GTX 16+**) em um host ultraleve dedicado a VMs **macOS Sequoia (15)** e **Tahoe (26)** usando **Debian 13 + Kernel 7.3+ + KVM + `reims-vgpu` (`reims-ctl`)**.
 
 > Sem GNOME/KDE pesado: o Debian consome ~500 MB em *idle* e sobe a VM em tela cheia via **`labwc -S`**, com áudio **PipeWire (baixa latência)**, **`tap-to-click`** no touchpad, **CLI interativa (`reimsbox`)**, **painel web mobile** e **tema GRUB próprio**.
+
+---
+
+## Como funciona o fluxo
+
+<p align="center">
+  <img src="assets/flow.svg" alt="Fluxo de boot do ReimsBox" width="100%" />
+</p>
 
 ---
 
