@@ -587,8 +587,32 @@ HTML_PAGE = r"""<!doctype html>
       transition: .15s ease;
     }
     .btn:hover { background: #2f3137; }
-    .btn:active { transform: scale(.98); }
+    .btn:active { transform: scale(.97); }
     .btn:disabled { opacity: .38; pointer-events: none; }
+    .btn svg { transition: transform .22s cubic-bezier(.22,1,.36,1); }
+    .btn:hover svg.ico-spin { transform: rotate(90deg); }
+    .btn:hover svg.ico-pop { transform: scale(1.16); }
+    .btn:hover svg.ico-pulse { animation: icoPulse .9s ease-in-out infinite; }
+    .btn.is-loading { opacity: .72; pointer-events: none; }
+    .btn.is-loading::before {
+      content: "";
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      border: 2px solid currentColor;
+      border-top-color: transparent;
+      animation: spin .65s linear infinite;
+      flex-shrink: 0;
+    }
+    .nav-btn svg { transition: transform .2s ease; }
+    .nav-btn:hover svg { transform: scale(1.1); }
+    .nav-btn.active svg { transform: scale(1.06); }
+    .spin-live { animation: spin .9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes icoPulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.18); opacity: .75; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
     .btn.primary {
       background: #ffffff;
       color: #141517;
@@ -1524,6 +1548,12 @@ HTML_PAGE = r"""<!doctype html>
       return String(s ?? '').replace(/[&<>"']/g, c => ({
         '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
       }[c]));
+    }
+
+    async function withLoading(btn, fn) {
+      if (btn && btn.classList) btn.classList.add('is-loading');
+      try { return await fn(); }
+      finally { if (btn && btn.classList) btn.classList.remove('is-loading'); }
     }
 
     function toast(msg, kind = 'ok', ms = 3600) {
