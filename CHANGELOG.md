@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 ### Adicionado
+- **CI (GitHub Actions):** workflow `.github/workflows/ci.yml` validando sintaxe Bash, `py_compile`, quebras LF e SVGs.
+- **Atualizador `scripts/update.sh` e `reimsbox update`:** atualiza scripts/painel via `git pull`, valida `py_compile`, reinicia `reims-panel` e suporta `--reims`.
+- **Painel PWA + alerta de disco:** `/manifest.json`, `/icon.svg` e aviso visual quando o disco livre cai abaixo de 20 GB.
+- **Latência de áudio configurável (`quantum`):** seletor `128 / 256 / 512 / 1024` na aba **Áudio** (`10-reimsbox-lowlatency.conf`).
+- **Mini-gráficos (*sparklines* SVG):** histórico em memória de CPU, RAM e temperatura na *Visão Geral*.
+- **USB & backups:** botão **USB** (`reims-ctl usb` / `lsusb`) nos logs, download de `vm.toml` e backup JSON dos presets do EQ.
+- **Assistente de primeiro uso na CLI (`reimsbox`):** quando não há nenhuma VM criada, guia a criação da primeira VM e opcionalmente ativa o autoboot.
 - **Bateria & Térmico no painel web** (`panel/app.py`):
   - Chip `Bateria` no topo e card `Bateria & Térmico` (exibidos automaticamente apenas em notebooks com `BAT*`).
   - Porcentagem, status, saúde (%) e **limite de carga (`80%` / `85%` / `100%`)** via `charge_control_end_threshold`.
