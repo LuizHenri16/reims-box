@@ -1,0 +1,22 @@
+# Changelog — ReimsBox
+
+## v1.0.0 — 2026-12-27
+Primeira versao estavel e generalizada do **ReimsBox** (desktops e notebooks x86-64, Intel / AMD / NVIDIA).
+
+### Adicionado
+- **CLI interativa `reimsbox`** (`scripts/reimsbox-cli.py`) — gerencia VMs, snapshots, GPU Vulkan, autostart/auto-CLI, diagnostico, Wi-Fi e energia.
+- **Painel web mobile** (`panel/app.py`) em Python stdlib (100% offline, design system grafite + menta + ambar):
+  - Dashboard com barras/gauges de RAM, disco, CPU, **temperatura CPU/GPU** e recomendacao dinamica de hardware.
+  - Cards por VM com `cpus`, `memory_mib`, `resolution`, `borderless`, botao **Definir como boot padrao**, **Ejetar instalador**, **Expandir disco (`qemu-img resize`)** e **Snapshots (`qemu-img snapshot`)**.
+  - Aba **Audio & Equalizador** (PipeWire / `pactl`): volume, mudo, troca de saida/perfil, EQ de 5 bandas nativo com presets prontos e **presets personalizados**.
+  - **Seletor de GPU Vulkan** (`VK_ICD_FILENAMES` / `VK_DRIVER_FILES`) para hosts multi-GPU.
+  - **PIN opcional** (PBKDF2-HMAC-SHA256 + cookie `HttpOnly`) com recuperacao via `reimsbox --clear-pin`.
+  - Toggles de **Autostart**, **Auto-CLI** e energia do host (**Reiniciar / Desligar**).
+- **Instalador generalizado** (`install.sh`):
+  - Auto-detecta **Intel** (`firmware-sof-signed` + `intel-media-va-driver`), **AMD Radeon** (`firmware-amd-graphics`) e **NVIDIA** (`nvidia-driver` + `nvidia-vulkan-icd` com checagem de **Secure Boot**).
+  - Instala kernel `trixie-backports` (>=7.2), `labwc`, `pulseaudio-utils`, baixa latencia no PipeWire (`quantum = 256`), `loginctl enable-linger`, silencia avisos ACPI e instala o tema GRUB **ReimsBox**.
+- **Boot / sessao automatica:**
+  - `scripts/launch-vm.sh` + `scripts/run-vm-session.sh` (`labwc -S` segurando a sessao viva ate o macOS realmente encerrar).
+  - `scripts/enable-autostart.sh` (3s para cancelar no boot → abre CLI `reimsbox`; 5s para cancelar ao encerrar o macOS → desliga o Debian).
+- **Tema GRUB ReimsBox** (`scripts/install-grub-theme.sh`) mantendo Windows em dual-boot via `os-prober`.
+- **Gerador de ISO bootavel Debian 13** (`iso/build-iso.sh` + `iso/preseed.cfg` com particionamento **manual** seguro).

@@ -1,0 +1,19 @@
+# ISOs geradas e baixadas (muito grandes para Git)
+iso/*.iso
+*.iso
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Backups e logs locais
+*.bak
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Estado/config local caso testado aqui
+panel-auth.json
+audio-eq.json
+audio-eq-presets.json

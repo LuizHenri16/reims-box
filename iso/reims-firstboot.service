@@ -1,0 +1,15 @@
+[Unit]
+Description=Reims-Book automatic first-boot setup
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/reims-book-firstboot.done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/reims-firstboot.sh
+RemainAfterExit=yes
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
