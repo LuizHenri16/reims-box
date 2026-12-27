@@ -78,6 +78,10 @@ HTML_PAGE = r"""<!doctype html>
   <meta name="theme-color" content="#141517">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ReimsBox">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
   <title>ReimsBox</title>
   <style>
     :root {
@@ -1035,6 +1039,10 @@ HTML_PAGE = r"""<!doctype html>
               </div>
             </div>
 
+            <div id="lowDiskAlert" class="callout" style="display:none;margin-bottom:12px;background:var(--coral-bg);border-color:var(--coral-bd);color:#fecaca">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--coral)"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <div id="lowDiskTxt"><strong>Pouco espaço livre!</strong></div>
+            </div>
             <div class="callout">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <div id="hwTip"><strong>Recomendação automática:</strong> analisando CPU, RAM e GPU...</div>
@@ -2103,6 +2111,13 @@ HTML_PAGE = r"""<!doctype html>
         const dBadge = document.getElementById('diskBadge');
         dBadge.textContent = `${d.disk.pct}%`;
         dBadge.className = d.disk.pct >= 85 ? 'mini-badge err' : (d.disk.pct < 60 ? 'mini-badge ok' : 'mini-badge');
+        const lowBox = document.getElementById('lowDiskAlert');
+        if (d.disk.free_gb > 0 && d.disk.free_gb < 20) {
+          lowBox.style.display = 'flex';
+          document.getElementById('lowDiskTxt').innerHTML = `<strong>Pouco espaço em disco:</strong> apenas ${d.disk.free_gb} GB livres. Considere remover snapshots antigos.`;
+        } else {
+          lowBox.style.display = 'none';
+        }
 
         if (!slidersInit && d.cpu_count) {
           slidersInit = true;
@@ -2826,6 +2841,40 @@ class PanelHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = parsed.path
+        if path == "/manifest.json":
+            manifest = {
+                "name": "ReimsBox",
+                "short_name": "ReimsBox",
+                "description": "Painel leve para VMs macOS (Debian 13 + KVM + Vulkan)",
+                "start_url": "/",
+                "display": "standalone",
+                "background_color": "#141517",
+                "theme_color": "#141517",
+                "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
+            }
+            raw = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/manifest+json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path == "/icon.svg":
+            svg = (
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
+                '<rect width="128" height="128" rx="28" fill="#141517"/>'
+                '<rect x="52" y="28" width="24" height="72" rx="6" fill="#e9f59d"/>'
+                '<rect x="28" y="52" width="72" height="24" rx="6" fill="#e9f59d"/>'
+                '</svg>'
+            ).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+            self.send_header("Content-Length", str(len(svg)))
+            self.end_headers()
+            self.wfile.write(svg)
+            return
+
         if path in ("/", "/index.html"):
             body = HTML_PAGE.encode("utf-8")
             self.send_response(HTTPStatus.OK)
