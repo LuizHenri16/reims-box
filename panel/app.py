@@ -1121,6 +1121,8 @@ HTML_PAGE = r"""<!doctype html>
               </div>
             </div>
 
+            <div id="healthRow" class="btn-row" style="margin-bottom:14px;gap:6px"></div>
+
             <div class="progress-well" style="margin-bottom:14px">
               <div class="progress-row" style="margin-bottom:8px">
                 <span style="font-size:.82rem;color:var(--text-2)">Histórico ao vivo</span>
@@ -2327,6 +2329,11 @@ HTML_PAGE = r"""<!doctype html>
         if (d.temps && d.temps.summary) {
           document.getElementById('chipTemp').textContent = d.temps.summary;
         }
+        if (d.health) {
+          document.getElementById('healthRow').innerHTML = d.health.map(h =>
+            `<span class="status-pill ${h.ok ? 'ok' : 'err'}" style="padding:4px 10px;font-size:.73rem"><span class="dot"></span>${esc(h.label)}</span>`
+          ).join('');
+        }
         if (d.history) {
           renderSpark('sparkCpu', d.history.cpu, 100);
           renderSpark('sparkRam', d.history.ram, 100);
@@ -2530,6 +2537,23 @@ def get_disk_info() -> dict[str, Any]:
         }
     except OSError:
         return {"total_gb": 0, "used_gb": 0, "free_gb": 0, "pct": 0}
+
+
+def get_host_health() -> list[dict[str, Any]]:
+    rel = platform.release()
+    m = re.match(r"^(\d+)\.(\d+)", rel)
+    k_ok = bool(m and (int(m.group(1)), int(m.group(2))) >= (7, 2))
+    kvm_ok = Path("/dev/kvm").exists()
+    udma_ok = Path("/dev/udmabuf").exists()
+    vk_ok = bool(list(Path("/usr/share/vulkan/icd.d").glob("*.json"))) if Path("/usr/share/vulkan/icd.d").exists() else False
+    pw_ok = (_RUN_DIR / "pipewire-0").exists() or (_RUN_DIR / "pulse" / "native").exists()
+    return [
+        {"label": f"Kernel {rel.split('-')[0]}", "ok": k_ok},
+        {"label": "KVM", "ok": kvm_ok},
+        {"label": "udmabuf", "ok": udma_ok},
+        {"label": "Vulkan", "ok": vk_ok},
+        {"label": "PipeWire", "ok": pw_ok},
+    ]
 
 
 def get_load_avg() -> str:
@@ -3431,6 +3455,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                     "cpu_count": cpu_cnt,
                     "load_avg": load_str,
                     "temps": temps_info,
+                    "health": get_host_health(),
                     "history": hist,
                     "battery": get_battery_info(),
                     "thermal": get_thermal_info(),
