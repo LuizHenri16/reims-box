@@ -1005,6 +1005,7 @@ HTML_PAGE = r"""<!doctype html>
           <h1 id="pageTitle">ReimsBox</h1>
           <p id="pageSub">Visão em tempo real · Debian 13 + KVM + Vulkan</p>
         </div>
+        <span id="updBadge" class="status-pill warn" style="display:none;cursor:pointer" onclick="switchTab('logs')" title="Atualização disponível"><span class="dot"></span>Atualização</span>
         <span id="taskBadge" class="status-pill"><span id="taskDot" class="dot"></span><span id="taskText">Ocioso</span></span>
       </header>
 
@@ -2300,8 +2301,44 @@ HTML_PAGE = r"""<!doctype html>
       }
     }
 
+    let updateNotified = false;
+    async function checkUpdate(force = false) {
+      try {
+        const r = await fetch('/api/system/update-check' + (force ? '?force=1' : ''));
+        if (!r.ok) return;
+        const d = await r.json();
+        const verEl = document.getElementById('sysVersionTxt');
+        const updBadge = document.getElementById('updBadge');
+        if (verEl) {
+          verEl.textContent = d.is_git
+            ? `Commit ${d.current}` + (d.available ? ` · ${d.behind} atualização(ões) disponível(is)` : ' · Atualizado')
+            : 'Instalação manual (clone via Git para atualizar pelo painel)';
+        }
+        if (updBadge) updBadge.style.display = d.available ? 'inline-flex' : 'none';
+        if (d.available && (!updateNotified || force)) {
+          updateNotified = true;
+          toast(`Atualização disponível (${d.behind} commit${d.behind > 1 ? 's' : ''}): ${d.latest_msg || 'nova versão'}`, 'warn', 6500);
+        } else if (force && d.is_git && !d.available) {
+          toast('ReimsBox já está na última versão!');
+        }
+      } catch (e) { console.error(e); }
+    }
+
+    async function runReimsUpdate(withReims = false) {
+      if (withReims && !confirm('Atualizar também o reims-ctl (pode recompilar o QEMU e levar alguns minutos)?')) return;
+      const r = await fetch('/api/system/update', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ with_reims: withReims })
+      });
+      const d = await r.json();
+      if (!r.ok) return toast(d.error || 'Falha ao iniciar atualização', 'err');
+      toast(d.message || 'Atualizando ReimsBox...', 'warn', 6000);
+      setTimeout(() => location.reload(), 5500);
+    }
+
     refresh();
     loadGpuIcds();
+    checkUpdate(false);
     startTimer();
   </script>
 </body>
@@ -2942,6 +2979,42 @@ def get_audio_info() -> dict[str, Any]:
     }
 
 
+_UPDATE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+_UPDATE_LOCK = threading.Lock()
+
+
+def check_reimsbox_update(force: bool = False) -> dict[str, Any]:
+    proj = Path(__file__).resolve().parent.parent
+    if not (proj / ".git").exists():
+        return {"is_git": False, "current": "manual", "behind": 0, "available": False, "latest_msg": ""}
+    now = time.time()
+    with _UPDATE_LOCK:
+        if not force and _UPDATE_CACHE["data"] is not None and (now - _UPDATE_CACHE["ts"]) < 300:
+            return dict(_UPDATE_CACHE["data"])
+    cur = run_quick(["git", "-C", str(proj), "rev-parse", "--short", "HEAD"], timeout=5).strip()
+    if force or (now - _UPDATE_CACHE["ts"]) >= 300:
+        run_quick(["git", "-C", str(proj), "fetch", "--quiet"], timeout=12)
+    behind_str = run_quick(["git", "-C", str(proj), "rev-list", "--count", "HEAD..@{u}"], timeout=5).strip()
+    try:
+        behind = int(behind_str)
+    except ValueError:
+        behind = 0
+    latest_msg = ""
+    if behind > 0:
+        latest_msg = run_quick(["git", "-C", str(proj), "log", "-1", "--format=%s", "@{u}"], timeout=5).strip()
+    data = {
+        "is_git": True,
+        "current": cur or "?",
+        "behind": behind,
+        "available": behind > 0,
+        "latest_msg": latest_msg,
+    }
+    with _UPDATE_LOCK:
+        _UPDATE_CACHE["ts"] = now
+        _UPDATE_CACHE["data"] = data
+    return dict(data)
+
+
 def read_log_tail(max_chars: int = 14000) -> str:
     if not LOG_FILE.exists():
         return ""
@@ -3076,6 +3149,11 @@ class PanelHandler(BaseHTTPRequestHandler):
 
         if not self._is_authed():
             self.send_json({"error": "PIN obrigatório"}, status=HTTPStatus.UNAUTHORIZED)
+            return
+
+        if path == "/api/system/update-check":
+            force = "force=1" in parsed.query
+            self.send_json(check_reimsbox_update(force=force))
             return
 
         if path == "/api/gpu-icd":
@@ -3351,6 +3429,20 @@ class PanelHandler(BaseHTTPRequestHandler):
                 presets[name] = [max(-12, min(12, int(x))) for x in raw_gains]
             save_custom_presets(presets)
             self.send_json({"ok": True, "presets": presets})
+            return
+
+        if path == "/api/system/update":
+            upd_script = str(Path(__file__).resolve().parent.parent / "scripts" / "update.sh")
+            with_reims = bool(body.get("with_reims", False))
+            cmd = ["bash", upd_script] + (["--reims"] if with_reims else [])
+            ok, msg = start_background_task("Atualizar ReimsBox", cmd)
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                return
+            with _UPDATE_LOCK:
+                _UPDATE_CACHE["ts"] = 0.0
+                _UPDATE_CACHE["data"] = None
+            self.send_json({"ok": True, "message": "Atualização iniciada! Reconectando em alguns segundos..."})
             return
 
         if path == "/api/audio/volume":
