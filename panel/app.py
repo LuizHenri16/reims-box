@@ -713,6 +713,51 @@ HTML_PAGE = r"""<!doctype html>
       font-size: .88rem;
     }
 
+    /* Toast notifications */
+    .toast-wrap {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 120;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: min(360px, calc(100vw - 28px));
+      pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(30, 31, 34, .96);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--mint);
+      color: var(--text);
+      font-size: .84rem;
+      font-weight: 550;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, .5);
+      backdrop-filter: blur(10px);
+      cursor: pointer;
+      animation: toastIn .22s ease;
+    }
+    .toast.warn { border-left-color: var(--amber); }
+    .toast.err { border-left-color: var(--coral); }
+    .toast.out { animation: toastOut .2s ease forwards; }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(-8px) scale(.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes toastOut { to { opacity: 0; transform: translateY(-6px) scale(.97); } }
+    @media (max-width: 760px) {
+      .toast-wrap {
+        top: auto;
+        right: 14px;
+        left: 14px;
+        bottom: calc(82px + env(safe-area-inset-bottom));
+        max-width: none;
+      }
+    }
+
     /* Bottom Sheet Modal (great on mobile!) */
     .backdrop {
       position: fixed;
@@ -1444,6 +1489,9 @@ HTML_PAGE = r"""<!doctype html>
     </div>
   </div>
 
+  <!-- TOAST CONTAINER -->
+  <div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
+
   <!-- LOCK OVERLAY (quando PIN estiver ativo) -->
   <div id="lockOverlay" class="lock-overlay">
     <div class="lock-card">
@@ -1475,6 +1523,23 @@ HTML_PAGE = r"""<!doctype html>
       return String(s ?? '').replace(/[&<>"']/g, c => ({
         '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
       }[c]));
+    }
+
+    function toast(msg, kind = 'ok', ms = 3600) {
+      const wrap = document.getElementById('toastWrap');
+      if (!wrap) return;
+      const el = document.createElement('div');
+      el.className = 'toast' + (kind === 'err' ? ' err' : (kind === 'warn' ? ' warn' : ''));
+      const ico = kind === 'err' ? '✕' : (kind === 'warn' ? '!' : '✓');
+      const col = kind === 'err' ? 'var(--coral)' : (kind === 'warn' ? 'var(--amber)' : 'var(--mint)');
+      el.innerHTML = `<span style="color:${col};font-weight:800;line-height:1.3">${ico}</span><span style="flex:1;white-space:pre-line">${esc(msg)}</span>`;
+      const dismiss = () => {
+        el.classList.add('out');
+        setTimeout(() => el.remove(), 220);
+      };
+      el.onclick = dismiss;
+      wrap.appendChild(el);
+      setTimeout(dismiss, ms);
     }
 
     function switchTab(id) {
@@ -1599,7 +1664,7 @@ HTML_PAGE = r"""<!doctype html>
     async function snapAction(op, tagArg) {
       if (!editingVm) return;
       const tag = (tagArg || document.getElementById('snapName').value).trim();
-      if (!tag) return alert('Informe um nome para o snapshot.');
+      if (!tag) return toast('Informe um nome para o snapshot.', 'warn');
       if (op === 'restore' && !confirm(`Restaurar "${editingVm}" para o snapshot "${tag}"?`)) return;
       if (op === 'delete' && !confirm(`Excluir o snapshot "${tag}"?`)) return;
       const r = await fetch('/api/vm/snapshot', {
@@ -1608,8 +1673,10 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ vm: editingVm, op, tag })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Erro no snapshot');
-      if (op === 'create') document.getElementById('snapName').value = '';
+      if (!r.ok) return toast(d.error || 'Erro no snapshot', 'err');
+      if (op === 'create') { document.getElementById('snapName').value = ''; toast(`Snapshot "${tag}" criado.`); }
+      else if (op === 'restore') toast(`Snapshot "${tag}" restaurado.`);
+      else toast(`Snapshot "${tag}" excluído.`, 'warn');
       loadSnapshots(editingVm);
     }
 
@@ -1619,7 +1686,8 @@ HTML_PAGE = r"""<!doctype html>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: true, boot_vm: name })
       });
-      if (!r.ok) { const d = await r.json(); return alert(d.error || 'Erro'); }
+      if (!r.ok) { const d = await r.json(); return toast(d.error || 'Erro', 'err'); }
+      toast(`"${name}" definida como boot padrão.`);
       refresh();
     }
 
@@ -1641,8 +1709,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ icd })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Erro ao salvar GPU Vulkan');
-      alert(d.message || 'Salvo!');
+      if (!r.ok) return toast(d.error || 'Erro ao salvar GPU Vulkan', 'err');
+      toast(d.message || 'GPU Vulkan salva!');
     }
 
     async function doLogin() {
@@ -1651,24 +1719,25 @@ HTML_PAGE = r"""<!doctype html>
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin })
       });
-      if (!r.ok) return alert('PIN incorreto.');
+      if (!r.ok) return toast('PIN incorreto.', 'err');
       document.getElementById('loginPin').value = '';
       document.getElementById('lockOverlay').classList.remove('open');
+      toast('Bem-vindo ao ReimsBox!');
       refresh();
       loadGpuIcds();
     }
 
     async function setPin() {
       const pin = document.getElementById('newPinInput').value.trim();
-      if (pin.length < 4) return alert('Use pelo menos 4 caracteres.');
+      if (pin.length < 4) return toast('Use pelo menos 4 caracteres.', 'warn');
       const r = await fetch('/api/auth/set', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Erro ao salvar PIN');
+      if (!r.ok) return toast(d.error || 'Erro ao salvar PIN', 'err');
       document.getElementById('newPinInput').value = '';
-      alert('PIN ativado! Faça login se solicitado.');
+      toast('PIN ativado com sucesso!');
       refresh();
     }
 
@@ -1678,7 +1747,7 @@ HTML_PAGE = r"""<!doctype html>
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin: '' })
       });
-      if (r.ok) { alert('PIN removido.'); refresh(); }
+      if (r.ok) { toast('PIN removido.', 'warn'); refresh(); }
     }
 
     function closeEdit() {
@@ -1698,7 +1767,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ vm: editingVm, cpus, ram_gb, resolution, borderless })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Erro ao salvar vm.toml');
+      if (!r.ok) return toast(d.error || 'Erro ao salvar vm.toml', 'err');
+      toast('Configurações da VM salvas!');
       closeEdit();
       refresh();
     }
@@ -1711,7 +1781,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ action: 'eject', vm: editingVm })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha ao ejetar instalador');
+      if (!r.ok) return toast(d.error || 'Falha ao ejetar instalador', 'err');
+      toast('Ejetando instalador...');
       closeEdit();
       switchTab('logs');
       refresh();
@@ -1720,7 +1791,7 @@ HTML_PAGE = r"""<!doctype html>
     async function resizeDisk() {
       if (!editingVm) return;
       const add_gb = parseInt(document.getElementById('resizeGb').value, 10);
-      if (!add_gb || add_gb < 1) return alert('Informe um valor valido em GB.');
+      if (!add_gb || add_gb < 1) return toast('Informe um valor válido em GB.', 'warn');
       if (!confirm(`Expandir o disco da VM "${editingVm}" em +${add_gb} GB?`)) return;
       const r = await fetch('/api/vm/resize', {
         method: 'POST',
@@ -1728,8 +1799,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ vm: editingVm, add_gb })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha ao expandir disco');
-      alert(d.message || 'Disco expandido!');
+      if (!r.ok) return toast(d.error || 'Falha ao expandir disco', 'err');
+      toast(d.message || 'Disco expandido!', 'ok', 5000);
       closeEdit();
       refresh();
     }
@@ -1764,7 +1835,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ quantum: q })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha ao ajustar latência');
+      if (!r.ok) return toast(d.error || 'Falha ao ajustar latência', 'err');
+      toast(d.message || `Latência quantum ${q} aplicada!`);
       loadAudio();
     }
 
@@ -1858,7 +1930,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ sink })
       });
       const d = await r.json();
-      if (!r.ok) alert(d.error || 'Falha ao trocar saída');
+      if (!r.ok) toast(d.error || 'Falha ao trocar saída', 'err');
+      else toast('Saída de áudio alterada.');
       loadAudio();
     }
 
@@ -1871,7 +1944,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ card, profile })
       });
       const d = await r.json();
-      if (!r.ok) alert(d.error || 'Falha ao trocar perfil');
+      if (!r.ok) toast(d.error || 'Falha ao trocar perfil', 'err');
+      else toast('Perfil de áudio aplicado.');
       loadAudio();
     }
 
@@ -1882,8 +1956,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ enabled: eqEnabled, gains })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha ao aplicar EQ');
-      alert(d.message || 'Equalização aplicada!');
+      if (!r.ok) return toast(d.error || 'Falha ao aplicar EQ', 'err');
+      toast(d.message || 'Equalização aplicada!');
       setTimeout(loadAudio, 1200);
     }
 
@@ -1912,17 +1986,18 @@ HTML_PAGE = r"""<!doctype html>
 
     async function saveCustomPreset() {
       const name = document.getElementById('customPresetName').value.trim();
-      if (!name) return alert('Informe um nome para o preset.');
+      if (!name) return toast('Informe um nome para o preset.', 'warn');
       const gains = [0,1,2,3,4].map(i => parseInt(document.getElementById('eq' + i).value, 10) || 0);
       const r = await fetch('/api/audio/eq/preset', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'save', name, gains })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Erro ao salvar preset');
+      if (!r.ok) return toast(d.error || 'Erro ao salvar preset', 'err');
       customPresets = d.presets || {};
       document.getElementById('customPresetName').value = '';
       renderPresets();
+      toast(`Preset "${name}" salvo!`);
     }
 
     async function deleteCustomPreset(name) {
@@ -2002,7 +2077,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ profile })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha ao mudar perfil térmico');
+      if (!r.ok) return toast(d.error || 'Falha ao mudar perfil térmico', 'err');
+      toast(`Perfil térmico: ${profile}`);
       refresh();
     }
 
@@ -2012,7 +2088,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ limit })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha ao definir limite de carga');
+      if (!r.ok) return toast(d.error || 'Falha ao definir limite de carga', 'err');
+      toast(`Limite de carga definido para ${limit}%.`);
       refresh();
     }
 
@@ -2027,7 +2104,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ enabled: target })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha ao alterar autostart');
+      if (!r.ok) return toast(d.error || 'Falha ao alterar autostart', 'err');
+      toast(target ? 'Autostart ativado.' : 'Autostart desativado.', target ? 'ok' : 'warn');
       refresh();
     }
 
@@ -2039,7 +2117,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ enabled: target })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha ao alterar auto-CLI');
+      if (!r.ok) return toast(d.error || 'Falha ao alterar auto-CLI', 'err');
+      toast(target ? 'Auto-CLI ativada.' : 'Auto-CLI desativada.', target ? 'ok' : 'warn');
       refresh();
     }
 
@@ -2052,8 +2131,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ mode })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha no comando de energia');
-      alert(d.message || 'Comando enviado.');
+      if (!r.ok) return toast(d.error || 'Falha no comando de energia', 'err');
+      toast(d.message || 'Comando enviado.', 'warn', 5000);
     }
 
     async function runVmAction(action, vm) {
@@ -2063,7 +2142,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ action, vm })
       });
       const d = await r.json();
-      if (!r.ok) alert(d.error || 'Falha');
+      if (!r.ok) toast(d.error || 'Falha', 'err');
+      else toast(action === 'start' ? `Iniciando "${vm}"...` : `Parando "${vm}"...`);
       refresh();
     }
 
@@ -2074,7 +2154,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ action })
       });
       const d = await r.json();
-      if (!r.ok) alert(d.error || 'Falha');
+      if (!r.ok) toast(d.error || 'Falha', 'err');
+      else toast(`Executando ${action}...`);
       refresh();
     }
 
@@ -2089,7 +2170,8 @@ HTML_PAGE = r"""<!doctype html>
         body: JSON.stringify({ action: 'create', vm, macos: selectedOs, cpus, ram_gb, disk_gb })
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Falha ao criar VM');
+      if (!r.ok) return toast(d.error || 'Falha ao criar VM', 'err');
+      toast(`Criando VM "${vm}" (${selectedOs})...`);
       switchTab('logs');
       refresh();
     }
