@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Permite que o painel web ReimsBox ajuste perfil termico (platform_profile) e
+# limite de carga da bateria (charge_control_end_threshold) sem pedir sudo.
+# Uso: ./scripts/enable-laptop-controls.sh
+
+if [[ "${EUID}" -eq 0 ]]; then
+  echo "Erro: execute como usuario comum (nao root). O script pedira sudo quando necessario."
+  exit 1
+fi
+
+echo "==> Carregando modulo samsung_galaxybook (se disponivel no kernel)..."
+sudo modprobe samsung_galaxybook 2>/dev/null || true
+
+echo "==> Criando regra udev /etc/udev/rules.d/99-reimsbox-power.rules..."
+sudo tee /etc/udev/rules.d/99-reimsbox-power.rules >/dev/null <<'EOF'
+# Permite ao grupo video ajustar limite de carga da bateria e perfil termico ACPI
+ACTION=="add|change", SUBSYSTEM=="power_supply", KERNEL=="BAT*", TEST=="charge_control_end_threshold", RUN+="/bin/chgrp video /sys%p/charge_control_end_threshold", RUN+="/bin/chmod g+w /sys%p/charge_control_end_threshold"
+EOF
+
+# Ajusta permissao imediata no boot atual
+for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile; do
+  if [[ -e "${f}" ]]; then
+    sudo chgrp video "${f}" 2>/dev/null || true
+    sudo chmod g+w "${f}" 2>/dev/null || true
+    echo " -> Liberado para grupo 'video': ${f}"
+  fi
+done
+
+sudo tee /etc/systemd/system/reimsbox-power-perms.service >/dev/null <<'EOF'
+[Unit]
+Description=ReimsBox writable permissions for ACPI platform_profile and battery threshold
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile; do [ -e "$f" ] && chgrp video "$f" && chmod g+w "$f"; done; exit 0'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now reimsbox-power-perms.service
+sudo udevadm control --reload-rules >/dev/null 2>&1 || true
+
+echo ""
+echo "================================================================"
+echo " Status detectado:"
+echo " - Bateria:"
+ls -d /sys/class/power_supply/BAT* 2>/dev/null || echo "   (nenhuma bateria)"
+echo " - Limite de carga:"
+cat /sys/class/power_supply/BAT*/charge_control_end_threshold 2>/dev/null || echo "   (nao exposto)"
+echo " - Perfil termico (platform_profile):"
+cat /sys/firmware/acpi/platform_profile 2>/dev/null || echo "   (nao exposto)"
+echo " - Perfis disponiveis:"
+cat /sys/firmware/acpi/platform_profile_choices 2>/dev/null || echo "   (nao exposto)"
+echo " - Ventoinhas (hwmon):"
+grep -H . /sys/class/hwmon/hwmon*/fan*_input 2>/dev/null || echo "   (nenhum sensor RPM exposto)"
+echo "================================================================"

@@ -937,6 +937,10 @@ HTML_PAGE = r"""<!doctype html>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
           Temp <strong id="chipTemp">-</strong>
         </span>
+        <span class="stat-chip" id="chipBatWrap" style="display:none">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/></svg>
+          Bateria <strong id="chipBat">-</strong>
+        </span>
         <span class="stat-chip right">
           <span class="dot" id="chipEngineDot" style="background:var(--mint)"></span>
           <strong id="chipEngine">reims-ctl</strong>
@@ -1071,6 +1075,48 @@ HTML_PAGE = r"""<!doctype html>
               <div class="btn-row">
                 <button class="btn sm" onclick="hostPower('reboot')">Reiniciar host</button>
                 <button class="btn danger sm" onclick="hostPower('poweroff')">Desligar host</button>
+              </div>
+            </div>
+
+            <div class="card" id="laptopCard" style="display:none">
+              <div class="card-head" style="margin-bottom:12px">
+                <div>
+                  <h2 class="card-title">Bateria &amp; Térmico</h2>
+                  <p class="card-sub" id="laptopSub">Monitoramento do notebook</p>
+                </div>
+                <span class="status-pill" id="batPill"><span class="dot"></span><span id="batStatusTxt">-</span></span>
+              </div>
+
+              <div id="batSection" style="display:none;margin-bottom:14px">
+                <div class="progress-well" style="margin-bottom:10px">
+                  <div class="progress-row">
+                    <span>Carga da Bateria <span class="meta" id="batHealth">-</span></span>
+                    <strong id="batPctTxt">-</strong>
+                  </div>
+                  <div class="stripe-track">
+                    <div class="stripe-fill mint" id="batStripe"></div>
+                  </div>
+                </div>
+                <div id="batLimitBox" style="display:none">
+                  <div class="field-lbl">Limite de carga (preservar bateria)</div>
+                  <div class="btn-row">
+                    <button class="btn sm" onclick="setBatLimit(80)">80%</button>
+                    <button class="btn sm" onclick="setBatLimit(85)">85%</button>
+                    <button class="btn sm" onclick="setBatLimit(100)">100%</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="thermalSection">
+                <div class="progress-row" style="margin-bottom:8px">
+                  <span style="color:var(--text-2);font-size:.82rem">Ventoinha / Perfil térmico</span>
+                  <strong id="fanRpmTxt" style="font-size:.82rem">-</strong>
+                </div>
+                <div id="profileBtns" class="btn-row"></div>
+                <div id="thermalNote" class="callout" style="display:none;margin-top:10px">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                  <div id="thermalNoteTxt"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -1825,6 +1871,88 @@ HTML_PAGE = r"""<!doctype html>
       if (r.ok) { customPresets = d.presets || {}; renderPresets(); }
     }
 
+    function renderLaptopCard(bat, th) {
+      const hasBat = bat && bat.present;
+      const hasTh = th && ((th.choices && th.choices.length) || th.fan_rpm !== null);
+      const wrapChip = document.getElementById('chipBatWrap');
+      wrapChip.style.display = hasBat ? 'inline-flex' : 'none';
+      if (hasBat) {
+        document.getElementById('chipBat').textContent = `${bat.pct}%${bat.ac_online ? ' ⚡' : ''}`;
+      }
+
+      const card = document.getElementById('laptopCard');
+      card.style.display = (hasBat || hasTh) ? 'block' : 'none';
+      if (!hasBat && !hasTh) return;
+
+      const batSec = document.getElementById('batSection');
+      batSec.style.display = hasBat ? 'block' : 'none';
+      if (hasBat) {
+        document.getElementById('batPctTxt').textContent = `${bat.pct}%`;
+        document.getElementById('batHealth').textContent = bat.health_pct ? `Saúde ${bat.health_pct}%` : '';
+        const pill = document.getElementById('batPill');
+        const stTxt = document.getElementById('batStatusTxt');
+        const stMap = {
+          'Charging': 'Carregando',
+          'Discharging': 'Na bateria',
+          'Full': 'Completa',
+          'Not charging': 'Tomada'
+        };
+        stTxt.textContent = stMap[bat.status] || bat.status || (bat.ac_online ? 'Tomada' : 'Bateria');
+        pill.className = bat.pct <= 20 && !bat.ac_online ? 'status-pill err' : (bat.ac_online ? 'status-pill ok' : 'status-pill warn');
+        const stripe = document.getElementById('batStripe');
+        stripe.style.width = bat.pct + '%';
+        stripe.className = 'stripe-fill ' + (bat.pct <= 20 ? 'coral' : (bat.pct <= 45 ? '' : 'mint'));
+        const limBox = document.getElementById('batLimitBox');
+        limBox.style.display = bat.charge_limit !== null ? 'block' : 'none';
+        if (bat.charge_limit !== null) {
+          document.getElementById('laptopSub').textContent = `Limite atual: ${bat.charge_limit}%`;
+        }
+      }
+
+      const rpmTxt = document.getElementById('fanRpmTxt');
+      rpmTxt.textContent = (th && th.fan_rpm !== null) ? `${th.fan_rpm} RPM` : 'Controle automático (EC)';
+      const pBtns = document.getElementById('profileBtns');
+      const note = document.getElementById('thermalNote');
+      const noteTxt = document.getElementById('thermalNoteTxt');
+      const lblMap = {
+        'low-power': 'Silencioso',
+        'quiet': 'Silencioso',
+        'balanced': 'Balanceado',
+        'balanced-performance': 'Bal. Perf.',
+        'performance': 'Performance'
+      };
+      if (th && th.choices && th.choices.length) {
+        pBtns.innerHTML = th.choices.map(ch =>
+          `<button class="btn sm ${ch === th.profile ? 'mint' : ''}" onclick="setThermalProfile('${esc(ch)}')">${esc(lblMap[ch] || ch)}</button>`
+        ).join('');
+        note.style.display = 'none';
+      } else {
+        pBtns.innerHTML = '';
+        note.style.display = 'flex';
+        noteTxt.innerHTML = 'A BIOS deste equipamento não expõe controle direto da ventoinha via <code>platform_profile</code>. Rode <code>scripts/enable-laptop-controls.sh</code> para verificar/liberar.';
+      }
+    }
+
+    async function setThermalProfile(profile) {
+      const r = await fetch('/api/power/profile', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile })
+      });
+      const d = await r.json();
+      if (!r.ok) return alert(d.error || 'Falha ao mudar perfil térmico');
+      refresh();
+    }
+
+    async function setBatLimit(limit) {
+      const r = await fetch('/api/battery/limit', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ limit })
+      });
+      const d = await r.json();
+      if (!r.ok) return alert(d.error || 'Falha ao definir limite de carga');
+      refresh();
+    }
+
     let autostartEnabled = false;
     let autoCliEnabled = false;
     let bootVmName = 'mac';
@@ -1921,6 +2049,7 @@ HTML_PAGE = r"""<!doctype html>
         if (d.temps && d.temps.summary) {
           document.getElementById('chipTemp').textContent = d.temps.summary;
         }
+        renderLaptopCard(d.battery, d.thermal);
         const runningCnt = lastVms.filter(v => v.running).length;
         const stoppedCnt = lastVms.length - runningCnt;
 
@@ -2255,6 +2384,95 @@ def update_vm_toml(
     shutil.copy2(cfg_path, backup_path)
     cfg_path.write_text(updated, encoding="utf-8")
     return True, "Atualizado com sucesso"
+
+
+def get_battery_info() -> dict[str, Any]:
+    ps_dir = Path("/sys/class/power_supply")
+    if not ps_dir.exists():
+        return {"present": False}
+
+    ac_online = False
+    for ac in list(ps_dir.glob("AC*")) + list(ps_dir.glob("ADP*")):
+        online_f = ac / "online"
+        if online_f.exists():
+            try:
+                if online_f.read_text(encoding="utf-8").strip() == "1":
+                    ac_online = True
+            except OSError:
+                pass
+
+    bats = sorted(ps_dir.glob("BAT*"))
+    if not bats:
+        return {"present": False}
+
+    bat = bats[0]
+
+    def _read_str(name: str) -> str:
+        f = bat / name
+        if f.exists():
+            try:
+                return f.read_text(encoding="utf-8").strip()
+            except OSError:
+                pass
+        return ""
+
+    def _read_int(name: str) -> int | None:
+        s = _read_str(name)
+        try:
+            return int(s) if s else None
+        except ValueError:
+            return None
+
+    pct = _read_int("capacity")
+    if pct is None:
+        return {"present": False}
+
+    full = _read_int("energy_full") or _read_int("charge_full")
+    design = _read_int("energy_full_design") or _read_int("charge_full_design")
+    health_pct = min(100, int(round((full / design) * 100))) if full and design else None
+    charge_limit = _read_int("charge_control_end_threshold")
+
+    return {
+        "present": True,
+        "name": bat.name,
+        "pct": pct,
+        "status": _read_str("status"),
+        "ac_online": ac_online,
+        "health_pct": health_pct,
+        "charge_limit": charge_limit,
+    }
+
+
+def get_thermal_info() -> dict[str, Any]:
+    fan_rpm: int | None = None
+    try:
+        for f in sorted(Path("/sys/class/hwmon").glob("hwmon*/fan*_input")):
+            try:
+                val = int(f.read_text(encoding="utf-8").strip())
+                if val >= 0:
+                    fan_rpm = val
+                    if val > 0:
+                        break
+            except (OSError, ValueError):
+                pass
+    except OSError:
+        pass
+
+    prof_file = Path("/sys/firmware/acpi/platform_profile")
+    choices_file = Path("/sys/firmware/acpi/platform_profile_choices")
+    profile = ""
+    choices: list[str] = []
+    if prof_file.exists():
+        try:
+            profile = prof_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+    if choices_file.exists():
+        try:
+            choices = choices_file.read_text(encoding="utf-8").strip().split()
+        except OSError:
+            pass
+    return {"fan_rpm": fan_rpm, "profile": profile, "choices": choices}
 
 
 def get_temps() -> dict[str, Any]:
@@ -2651,6 +2869,8 @@ class PanelHandler(BaseHTTPRequestHandler):
                     "cpu_count": os.cpu_count() or 1,
                     "load_avg": get_load_avg(),
                     "temps": get_temps(),
+                    "battery": get_battery_info(),
+                    "thermal": get_thermal_info(),
                     "gpu_name": get_gpu_name(),
                     "ram": get_ram_info(),
                     "disk": get_disk_info(),
@@ -2717,6 +2937,54 @@ class PanelHandler(BaseHTTPRequestHandler):
                 self.wfile.write(raw)
                 return
             self.send_json({"ok": True, "pin_enabled": False})
+            return
+
+        if path == "/api/power/profile":
+            profile = str(body.get("profile", "")).strip()
+            th = get_thermal_info()
+            if not th["choices"] or profile not in th["choices"]:
+                self.send_json({"error": "Perfil térmico não suportado neste hardware."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            prof_file = Path("/sys/firmware/acpi/platform_profile")
+            try:
+                prof_file.write_text(profile + "\n", encoding="utf-8")
+            except PermissionError:
+                self.send_json(
+                    {"error": "Sem permissão. Rode ~/reims-book/scripts/enable-laptop-controls.sh no SSH."},
+                    status=HTTPStatus.FORBIDDEN,
+                )
+                return
+            except OSError as exc:
+                self.send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.send_json({"ok": True, "profile": profile})
+            return
+
+        if path == "/api/battery/limit":
+            try:
+                limit = int(body.get("limit", 100))
+            except (TypeError, ValueError):
+                self.send_json({"error": "Limite inválido"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if not (50 <= limit <= 100):
+                self.send_json({"error": "Use um valor entre 50 e 100%"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            targets = sorted(Path("/sys/class/power_supply").glob("BAT*/charge_control_end_threshold"))
+            if not targets:
+                self.send_json({"error": "Limite de carga não exposto por este hardware."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                targets[0].write_text(f"{limit}\n", encoding="utf-8")
+            except PermissionError:
+                self.send_json(
+                    {"error": "Sem permissão. Rode ~/reims-book/scripts/enable-laptop-controls.sh no SSH."},
+                    status=HTTPStatus.FORBIDDEN,
+                )
+                return
+            except OSError as exc:
+                self.send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.send_json({"ok": True, "limit": limit})
             return
 
         if path == "/api/gpu-icd":
