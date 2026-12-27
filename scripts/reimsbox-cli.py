@@ -424,7 +424,7 @@ def action_power() -> None:
 
 
 def main() -> None:
-    if len(sys.argv) > 1 and sys.argv[1] in ("--cli-on", "--cli-off", "--clear-pin"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("--cli-on", "--cli-off", "--clear-pin", "update"):
         CFG_DIR.mkdir(parents=True, exist_ok=True)
         if sys.argv[1] == "--cli-on":
             AUTO_CLI_FLAG.write_text("1", encoding="utf-8")
@@ -438,6 +438,10 @@ def main() -> None:
             if auth_file.exists():
                 auth_file.unlink()
             print("PIN do painel web removido! Reinicie o painel: sudo systemctl restart reims-panel")
+        elif sys.argv[1] == "update":
+            upd = SCRIPT_DIR / "update.sh"
+            extra = sys.argv[2:]
+            run_cmd(["bash", str(upd), *extra])
         return
 
     while True:
@@ -470,7 +474,8 @@ def main() -> None:
         print("  3) Criar nova VM macOS     8) Diagnostico (doctor/Vulkan/audio)")
         print("  4) Editar VM (CPU/RAM/Res) 9) Wi-Fi")
         print("  5) Expandir disco          G) GPU Vulkan (multi-GPU)")
-        print("  0) Sair para o terminal    P) Energia (reiniciar / desligar)")
+        print("  U) Atualizar ReimsBox      P) Energia (reiniciar / desligar)")
+        print("  0) Sair para o terminal")
         print()
 
         choice = ask("Opcao", "").lower()
@@ -503,6 +508,12 @@ def main() -> None:
             pause()
         elif choice == "g":
             action_gpu_icd()
+            pause()
+        elif choice == "u":
+            upd = SCRIPT_DIR / "update.sh"
+            with_reims = ask("Atualizar reims-ctl tambem? (s/n)", "n").lower() in ("s", "sim", "y", "yes")
+            cmd = ["bash", str(upd)] + (["--reims"] if with_reims else [])
+            run_cmd(cmd)
             pause()
         elif choice == "p":
             action_power()
