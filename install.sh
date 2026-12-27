@@ -158,11 +158,14 @@ context.properties = {
 }
 EOF
 
-# Silencia avisos inofensivos de ACPI no console (ex.: acpi-fan em laptops Samsung)
-sudo tee /etc/sysctl.d/99-reims-quiet-acpi.conf >/dev/null <<'EOF'
+if [[ -x "${PROJECT_DIR}/scripts/apply-host-tuning.sh" ]]; then
+  "${PROJECT_DIR}/scripts/apply-host-tuning.sh" || echo "AVISO: nao foi possivel aplicar tuning sysctl."
+else
+  sudo tee /etc/sysctl.d/99-reims-quiet-acpi.conf >/dev/null <<'EOF'
 kernel.printk = 3 4 1 3
 EOF
-sudo sysctl -p /etc/sysctl.d/99-reims-quiet-acpi.conf >/dev/null 2>&1 || true
+  sudo sysctl -p /etc/sysctl.d/99-reims-quiet-acpi.conf >/dev/null 2>&1 || true
+fi
 
 # Auto-detecta a resolucao nativa da tela (fallback: 1920x1080)
 DISP_RES="$(awk 'NR==1{print; exit}' /sys/class/drm/card*-eDP-*/modes /sys/class/drm/card*-*/modes 2>/dev/null || true)"
