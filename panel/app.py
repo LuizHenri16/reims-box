@@ -40,6 +40,9 @@ EQ_CUSTOM_PRESETS_FILE = CFG_DIR / "audio-eq-presets.json"
 AUTH_FILE = CFG_DIR / "panel-auth.json"
 VK_ICD_FILE = CFG_DIR / "vulkan-icd"
 PIPEWIRE_EQ_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "99-reimsbox-eq.conf"
+PIPEWIRE_LATENCY_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "10-reimsbox-lowlatency.conf"
+HIST_LOCK = threading.Lock()
+METRICS_HISTORY: dict[str, list[int]] = {"cpu": [], "ram": [], "temp": []}
 SESSIONS: set[str] = set()
 SESSIONS_LOCK = threading.Lock()
 EQ_BANDS = [60, 250, 1000, 4000, 12000]
@@ -1039,6 +1042,18 @@ HTML_PAGE = r"""<!doctype html>
               </div>
             </div>
 
+            <div class="progress-well" style="margin-bottom:14px">
+              <div class="progress-row" style="margin-bottom:8px">
+                <span style="font-size:.82rem;color:var(--text-2)">Histórico ao vivo</span>
+                <span class="meta" style="font-size:.73rem"><span style="color:var(--mint)">● CPU</span> · <span style="color:var(--amber)">● RAM</span> · <span style="color:var(--coral)">● Temp</span></span>
+              </div>
+              <svg id="sparkSvg" viewBox="0 0 320 56" width="100%" height="56" style="display:block">
+                <polyline id="sparkRam" fill="none" stroke="#f0a94c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points=""/>
+                <polyline id="sparkCpu" fill="none" stroke="#86efac" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points=""/>
+                <polyline id="sparkTemp" fill="none" stroke="#f0837b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 3" points=""/>
+              </svg>
+            </div>
+
             <div id="lowDiskAlert" class="callout" style="display:none;margin-bottom:12px;background:var(--coral-bg);border-color:var(--coral-bd);color:#fecaca">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--coral)"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <div id="lowDiskTxt"><strong>Pouco espaço livre!</strong></div>
@@ -1238,6 +1253,15 @@ HTML_PAGE = r"""<!doctype html>
               <div class="btn-row">
                 <select id="profileSelect" style="flex:1"></select>
                 <button class="btn sm" onclick="applyProfile()">Aplicar</button>
+              </div>
+            </div>
+            <div style="margin-top:12px">
+              <label class="field-lbl">Latência PipeWire (quantum — menor = menos delay)</label>
+              <div class="btn-row" id="quantumBtns">
+                <button class="btn sm" data-q="128" onclick="setQuantum(128)">128</button>
+                <button class="btn sm" data-q="256" onclick="setQuantum(256)">256</button>
+                <button class="btn sm" data-q="512" onclick="setQuantum(512)">512</button>
+                <button class="btn sm" data-q="1024" onclick="setQuantum(1024)">1024</button>
               </div>
             </div>
           </div>
@@ -1717,6 +1741,30 @@ HTML_PAGE = r"""<!doctype html>
       cinema: [6, 2, -1, 3, 5]
     };
 
+    function renderSpark(id, vals, maxVal = 100) {
+      const el = document.getElementById(id);
+      if (!el || !vals || vals.length < 2) { if (el) el.setAttribute('points', ''); return; }
+      const w = 320, h = 50, pad = 3;
+      const step = w / Math.max(1, vals.length - 1);
+      const pts = vals.map((v, i) => {
+        const clamped = Math.max(0, Math.min(maxVal, v));
+        const x = (i * step).toFixed(1);
+        const y = (h - pad - ((clamped / maxVal) * (h - pad * 2))).toFixed(1);
+        return `${x},${y}`;
+      }).join(' ');
+      el.setAttribute('points', pts);
+    }
+
+    async function setQuantum(q) {
+      const r = await fetch('/api/audio/latency', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quantum: q })
+      });
+      const d = await r.json();
+      if (!r.ok) return alert(d.error || 'Falha ao ajustar latência');
+      loadAudio();
+    }
+
     function fmtDb(v) {
       const n = parseInt(v, 10) || 0;
       return (n > 0 ? '+' : '') + n + ' dB';
@@ -1773,6 +1821,10 @@ HTML_PAGE = r"""<!doctype html>
         }
         customPresets = d.custom_presets || {};
         renderPresets();
+        const curQ = d.quantum || 256;
+        document.querySelectorAll('#quantumBtns button').forEach(b => {
+          b.classList.toggle('mint', parseInt(b.dataset.q, 10) === curQ);
+        });
       } catch (e) {
         console.error(e);
       }
@@ -2056,6 +2108,11 @@ HTML_PAGE = r"""<!doctype html>
         document.getElementById('removePinBtn').style.display = pinOn ? 'inline-flex' : 'none';
         if (d.temps && d.temps.summary) {
           document.getElementById('chipTemp').textContent = d.temps.summary;
+        }
+        if (d.history) {
+          renderSpark('sparkCpu', d.history.cpu, 100);
+          renderSpark('sparkRam', d.history.ram, 100);
+          renderSpark('sparkTemp', d.history.temp, 105);
         }
         renderLaptopCard(d.battery, d.thermal);
         const runningCnt = lastVms.filter(v => v.running).length;
@@ -2529,6 +2586,53 @@ def list_vulkan_icds() -> dict[str, Any]:
     return {"selected": selected or "auto", "icds": icds}
 
 
+def get_quantum() -> int:
+    if PIPEWIRE_LATENCY_CONF.exists():
+        try:
+            m = re.search(r"default\.clock\.quantum\s*=\s*(\d+)", PIPEWIRE_LATENCY_CONF.read_text(encoding="utf-8"))
+            if m:
+                return int(m.group(1))
+        except OSError:
+            pass
+    return 256
+
+
+def set_quantum(quantum: int) -> tuple[bool, str]:
+    if quantum not in (128, 256, 512, 1024):
+        return False, "Quantum invalido (use 128, 256, 512 ou 1024)."
+    min_q = max(64, quantum // 2)
+    max_q = min(2048, quantum * 2)
+    PIPEWIRE_LATENCY_CONF.parent.mkdir(parents=True, exist_ok=True)
+    PIPEWIRE_LATENCY_CONF.write_text(
+        f"""context.properties = {{
+  default.clock.rate          = 48000
+  default.clock.allowed-rates = [ 44100 48000 ]
+  default.clock.quantum       = {quantum}
+  default.clock.min-quantum   = {min_q}
+  default.clock.max-quantum   = {max_q}
+}}
+""",
+        encoding="utf-8",
+    )
+    res = subprocess.run(
+        ["systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"],
+        env=ENV, capture_output=True, text=True, timeout=15, check=False,
+    )
+    if res.returncode != 0:
+        return False, f"Salvo, mas falhou ao reiniciar PipeWire: {(res.stderr or res.stdout).strip()}"
+    return True, f"Latência ajustada para quantum {quantum}!"
+
+
+def record_history(cpu_pct: int, ram_pct: int, temp_c: int | None) -> dict[str, list[int]]:
+    with HIST_LOCK:
+        for k, v in (("cpu", cpu_pct), ("ram", ram_pct), ("temp", temp_c if temp_c is not None else 0)):
+            arr = METRICS_HISTORY[k]
+            arr.append(int(v))
+            if len(arr) > 30:
+                del arr[:-30]
+        return {k: list(v) for k, v in METRICS_HISTORY.items()}
+
+
 def load_custom_presets() -> dict[str, list[int]]:
     if EQ_CUSTOM_PRESETS_FILE.exists():
         try:
@@ -2749,6 +2853,7 @@ def get_audio_info() -> dict[str, Any]:
         "profiles": profiles,
         "eq": load_eq_state(),
         "custom_presets": load_custom_presets(),
+        "quantum": get_quantum(),
     }
 
 
@@ -2911,17 +3016,28 @@ class PanelHandler(BaseHTTPRequestHandler):
             with TASK_LOCK:
                 task_copy = dict(TASK_STATE)
             boot_vm = AUTOSTART_VM_FILE.read_text(encoding="utf-8").strip() if AUTOSTART_VM_FILE.exists() else "mac"
+            temps_info = get_temps()
+            ram_info = get_ram_info()
+            load_str = get_load_avg()
+            try:
+                load1 = float(load_str.split("/")[0].strip())
+            except ValueError:
+                load1 = 0.0
+            cpu_cnt = os.cpu_count() or 1
+            cpu_pct = min(100, int(round((load1 / max(1, cpu_cnt)) * 100)))
+            hist = record_history(cpu_pct, int(ram_info.get("pct", 0)), temps_info.get("cpu_c"))
             self.send_json(
                 {
                     "hostname": platform.node(),
                     "kernel": platform.release(),
-                    "cpu_count": os.cpu_count() or 1,
-                    "load_avg": get_load_avg(),
-                    "temps": get_temps(),
+                    "cpu_count": cpu_cnt,
+                    "load_avg": load_str,
+                    "temps": temps_info,
+                    "history": hist,
                     "battery": get_battery_info(),
                     "thermal": get_thermal_info(),
                     "gpu_name": get_gpu_name(),
-                    "ram": get_ram_info(),
+                    "ram": ram_info,
                     "disk": get_disk_info(),
                     "reims_available": bool(reims_bin),
                     "autostart": AUTOSTART_FLAG.exists(),
@@ -3088,6 +3204,19 @@ class PanelHandler(BaseHTTPRequestHandler):
             elif op == "delete" and cfg_bak.exists():
                 cfg_bak.unlink()
             self.send_json({"ok": True})
+            return
+
+        if path == "/api/audio/latency":
+            try:
+                q = int(body.get("quantum", 256))
+            except (TypeError, ValueError):
+                self.send_json({"error": "Quantum inválido"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            ok, msg = set_quantum(q)
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json({"ok": True, "message": msg, "quantum": q})
             return
 
         if path == "/api/audio/eq/preset":
