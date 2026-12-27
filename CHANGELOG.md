@@ -1,5 +1,13 @@
 # Changelog — ReimsBox
 
+## [Unreleased]
+### Adicionado
+- **Bateria & Térmico no painel web** (`panel/app.py`):
+  - Chip `Bateria` no topo e card `Bateria & Térmico` (exibidos automaticamente apenas em notebooks com `BAT*`).
+  - Porcentagem, status, saúde (%) e **limite de carga (`80%` / `85%` / `100%`)** via `charge_control_end_threshold`.
+  - **Perfil térmico (`platform_profile`)**: `Silencioso` (`quiet`), `Balanceado` (`balanced`) e `Performance` (`performance`) + leitura de RPM quando exposto.
+- **Helper `scripts/enable-laptop-controls.sh`** (integrado automaticamente ao `install.sh`): carrega `samsung_galaxybook` e libera permissões seguras (grupo `video`) para `charge_control_end_threshold` e `platform_profile`.
+
 ## v1.0.0 — 2026-12-27
 Primeira versao estavel e generalizada do **ReimsBox** (desktops e notebooks x86-64, Intel / AMD / NVIDIA).
 
