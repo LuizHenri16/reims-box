@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import io
@@ -1666,8 +1667,12 @@ HTML_PAGE = r"""<!doctype html>
 
     function startTimer() {
       if (timerId) clearInterval(timerId);
-      timerId = setInterval(() => { if (autoRefresh) refresh(); }, 3000);
+      timerId = setInterval(() => { if (autoRefresh && !document.hidden) refresh(); }, 3000);
     }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && autoRefresh) refresh();
+    });
 
     function filteredVms() {
       if (vmFilter === 'running') return lastVms.filter(v => v.running);
@@ -2552,7 +2557,17 @@ def _find_value(data: dict[str, Any], keys: tuple[str, ...]) -> Any:
     return None
 
 
+_DIR_SIZE_CACHE: dict[str, tuple[float, str]] = {}
+_TEMPS_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+_VM_LIST_CACHE: dict[str, Any] = {"ts": 0.0, "text": ""}
+
+
 def _dir_size_gb(path: Path) -> str:
+    now = time.time()
+    key = str(path)
+    cached = _DIR_SIZE_CACHE.get(key)
+    if cached and (now - cached[0]) < 30.0:
+        return cached[1]
     total = 0
     try:
         for item in path.rglob("*"):
@@ -2563,7 +2578,9 @@ def _dir_size_gb(path: Path) -> str:
                     pass
     except OSError:
         return "N/D"
-    return f"{total / (1024**3):.1f} GB"
+    res = f"{total / (1024**3):.1f} GB"
+    _DIR_SIZE_CACHE[key] = (now, res)
+    return res
 
 
 def list_vms_structured(vm_list_text: str) -> list[dict[str, Any]]:
@@ -2769,6 +2786,9 @@ def get_thermal_info() -> dict[str, Any]:
 
 
 def get_temps() -> dict[str, Any]:
+    now = time.time()
+    if _TEMPS_CACHE["data"] is not None and (now - _TEMPS_CACHE["ts"]) < 5.0:
+        return dict(_TEMPS_CACHE["data"])
     cpu_c: int | None = None
     gpu_c: int | None = None
     # CPU via thermal_zone / hwmon (coretemp / k10temp / x86_pkg_temp)
@@ -2797,7 +2817,10 @@ def get_temps() -> dict[str, Any]:
         parts.append(f"{cpu_c}°C")
     if gpu_c is not None:
         parts.append(f"GPU {gpu_c}°C")
-    return {"cpu_c": cpu_c, "gpu_c": gpu_c, "summary": " · ".join(parts) if parts else "N/D"}
+    data = {"cpu_c": cpu_c, "gpu_c": gpu_c, "summary": " · ".join(parts) if parts else "N/D"}
+    _TEMPS_CACHE["ts"] = now
+    _TEMPS_CACHE["data"] = data
+    return dict(data)
 
 
 def list_vulkan_icds() -> dict[str, Any]:
@@ -3278,9 +3301,15 @@ class PanelHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/", "/index.html"):
-            body = HTML_PAGE.encode("utf-8")
+            raw_html = HTML_PAGE.encode("utf-8")
+            accept_enc = self.headers.get("Accept-Encoding", "")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            if "gzip" in accept_enc:
+                body = _HTML_GZIP
+                self.send_header("Content-Encoding", "gzip")
+            else:
+                body = raw_html
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -3344,7 +3373,16 @@ class PanelHandler(BaseHTTPRequestHandler):
 
         if path == "/api/status":
             reims_bin = shutil.which("reims-ctl", path=ENV["PATH"])
-            vm_list = run_quick([reims_bin, "list"]) if reims_bin else "reims-ctl não encontrado."
+            now = time.time()
+            if reims_bin:
+                if (now - _VM_LIST_CACHE["ts"]) < 2.0 and _VM_LIST_CACHE["text"]:
+                    vm_list = _VM_LIST_CACHE["text"]
+                else:
+                    vm_list = run_quick([reims_bin, "list"])
+                    _VM_LIST_CACHE["ts"] = now
+                    _VM_LIST_CACHE["text"] = vm_list
+            else:
+                vm_list = "reims-ctl não encontrado."
             with TASK_LOCK:
                 task_copy = dict(TASK_STATE)
             boot_vm = AUTOSTART_VM_FILE.read_text(encoding="utf-8").strip() if AUTOSTART_VM_FILE.exists() else "mac"
@@ -3840,6 +3878,9 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
             return
         self.send_json({"ok": True, "message": msg, "task": label})
+
+
+_HTML_GZIP = gzip.compress(HTML_PAGE.encode("utf-8"), compresslevel=6)
 
 
 def main() -> None:
