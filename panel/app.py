@@ -1319,6 +1319,7 @@ HTML_PAGE = r"""<!doctype html>
             </div>
 
             <button class="btn primary" style="width:100%" onclick="saveEq()">Aplicar Equalização</button>
+            <button class="btn sm" style="width:100%;margin-top:8px" onclick="window.location='/api/audio/eq/export'">Baixar backup de presets (JSON)</button>
             <div class="callout" style="margin-top:12px">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
               <div>Ao aplicar o EQ, o PipeWire reinicia rapidamente (~1s). O preset <strong>Notebook</strong> ajuda bastante em alto-falantes finos.</div>
@@ -1373,6 +1374,7 @@ HTML_PAGE = r"""<!doctype html>
             <div class="btn-row">
               <button class="btn sm" onclick="runAction('doctor')">Doctor</button>
               <button class="btn sm" onclick="runAction('vulkan')">Vulkan</button>
+              <button class="btn sm" onclick="runAction('usb')">USB</button>
             </div>
           </div>
           <pre id="logOut">Nenhum log ainda.</pre>
@@ -1417,7 +1419,8 @@ HTML_PAGE = r"""<!doctype html>
       </div>
       <div class="btn-row" style="margin-bottom:12px">
         <button class="btn primary" style="flex:1" onclick="saveEdit()">Salvar alterações</button>
-        <button class="btn" onclick="ejectInstaller()">Ejetar instalador</button>
+        <button class="btn" onclick="ejectInstaller()">Ejetar</button>
+        <button class="btn sm" onclick="if(editingVm) window.location='/api/vm/export?vm='+encodeURIComponent(editingVm)">Backup</button>
       </div>
       <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
         <label class="field-lbl" for="resizeGb">Expandir disco (GB extras — VM desligada)</label>
@@ -3006,6 +3009,36 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json({"snapshots": list_snapshots(vm)})
             return
 
+        if path == "/api/vm/export":
+            qs = parse_qs(parsed.query)
+            vm = str(qs.get("vm", [""])[0]).strip()
+            if not vm or not all(c.isalnum() or c in "-_" for c in vm):
+                self.send_json({"error": "VM inválida"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            cfg = VMS_DIR / vm / "vm.toml"
+            if not cfg.exists():
+                self.send_json({"error": "vm.toml não encontrado"}, status=HTTPStatus.NOT_FOUND)
+                return
+            raw = cfg.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/toml; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{vm}-vm.toml"')
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path == "/api/audio/eq/export":
+            payload = {"current": load_eq_state(), "custom_presets": load_custom_presets()}
+            raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="reimsbox-eq-backup.json"')
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if path == "/api/audio":
             self.send_json(get_audio_info())
             return
@@ -3449,6 +3482,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         commands: dict[str, tuple[str, list[str]]] = {
             "doctor": ("reims-ctl doctor", ["reims-ctl", "doctor"]),
             "vulkan": ("vulkaninfo --summary", ["vulkaninfo", "--summary"]),
+            "usb": ("Listar USB", ["reims-ctl", "usb"] if shutil.which("reims-ctl", path=ENV["PATH"]) else ["lsusb"]),
             "create": (
                 f"Criar {macos} ({cpus}C / {ram_gb}G / {disk_gb}G)",
                 [

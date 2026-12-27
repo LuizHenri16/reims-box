@@ -444,6 +444,22 @@ def main() -> None:
             run_cmd(["bash", str(upd), *extra])
         return
 
+    if not list_vms() and sys.stdin.isatty():
+        clear()
+        gpu_name, gpu_kind = detect_gpu()
+        rec_cpu, rec_ram, _ = recommended_defaults()
+        print(c("1;33", "╔══════════════════════════════════════════════════════════╗"))
+        print(c("1;33", "║") + c("1;37", "         BEM-VINDO AO REIMSBOX  —  PRIMEIRO USO           ") + c("1;33", "║"))
+        print(c("1;33", "╚══════════════════════════════════════════════════════════╝"))
+        print(f"\n GPU detectada: {c('36', gpu_name)} ({gpu_kind})")
+        print(f" Sugestao automatica: {rec_cpu} CPUs / {rec_ram} GB RAM / 80 GB Disco")
+        if ask("\nDeseja criar sua primeira VM macOS agora? (s/n)", "s").lower() in ("s", "sim", "y", "yes"):
+            action_create()
+            if list_vms() and ask("\nAtivar autoboot direto nessa VM ao ligar? (s/n)", "s").lower() in ("s", "sim", "y", "yes"):
+                vm0 = list_vms()[0]["name"]
+                run_cmd(["bash", str(SCRIPT_DIR / "enable-autostart.sh"), "--on", "--vm", vm0])
+            pause()
+
     while True:
         clear()
         free_ram, total_ram = get_ram_gb()
