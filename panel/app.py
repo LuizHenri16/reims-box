@@ -1573,6 +1573,19 @@ HTML_PAGE = r"""<!doctype html>
     </div>
   </div>
 
+  <!-- CONFIRM BOTTOM SHEET (substitui confirm() nativo) -->
+  <div id="confirmBackdrop" class="backdrop" style="z-index:90" onclick="if(event.target===this) resolveConfirm(false)">
+    <div class="modal" style="max-width:390px">
+      <div class="sheet-handle"></div>
+      <h2 class="card-title" style="margin-bottom:8px" id="confirmTitle">Confirmar ação</h2>
+      <p class="card-sub" style="font-size:.9rem;color:var(--text-2);margin-bottom:18px" id="confirmMsg"></p>
+      <div class="btn-row">
+        <button class="btn" style="flex:1" onclick="resolveConfirm(false)">Cancelar</button>
+        <button class="btn primary" id="confirmOkBtn" style="flex:1" onclick="resolveConfirm(true)">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- TOAST CONTAINER -->
   <div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
 
@@ -1608,6 +1621,21 @@ HTML_PAGE = r"""<!doctype html>
       return String(s ?? '').replace(/[&<>"']/g, c => ({
         '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
       }[c]));
+    }
+
+    let _confirmRes = null;
+    function askConfirm(msg, danger = false, title = 'Confirmar ação') {
+      document.getElementById('confirmTitle').textContent = title;
+      document.getElementById('confirmMsg').textContent = msg;
+      const okBtn = document.getElementById('confirmOkBtn');
+      okBtn.className = danger ? 'btn danger' : 'btn primary';
+      okBtn.textContent = danger ? 'Confirmar' : 'Continuar';
+      document.getElementById('confirmBackdrop').classList.add('open');
+      return new Promise(res => { _confirmRes = res; });
+    }
+    function resolveConfirm(val) {
+      document.getElementById('confirmBackdrop').classList.remove('open');
+      if (_confirmRes) { _confirmRes(Boolean(val)); _confirmRes = null; }
     }
 
     async function withLoading(btn, fn) {
@@ -1760,8 +1788,8 @@ HTML_PAGE = r"""<!doctype html>
       if (!editingVm) return;
       const tag = (tagArg || document.getElementById('snapName').value).trim();
       if (!tag) return toast('Informe um nome para o snapshot.', 'warn');
-      if (op === 'restore' && !confirm(`Restaurar "${editingVm}" para o snapshot "${tag}"?`)) return;
-      if (op === 'delete' && !confirm(`Excluir o snapshot "${tag}"?`)) return;
+      if (op === 'restore' && !(await askConfirm(`Restaurar "${editingVm}" para o snapshot "${tag}"?`, true, 'Restaurar snapshot'))) return;
+      if (op === 'delete' && !(await askConfirm(`Excluir o snapshot "${tag}"?`, true, 'Excluir snapshot'))) return;
       const r = await fetch('/api/vm/snapshot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1837,7 +1865,7 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     async function clearPin() {
-      if (!confirm('Remover o PIN do painel web?')) return;
+      if (!(await askConfirm('Remover o PIN do painel web?', true, 'Remover PIN'))) return;
       const r = await fetch('/api/auth/set', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin: '' })
@@ -1887,7 +1915,7 @@ HTML_PAGE = r"""<!doctype html>
       if (!editingVm) return;
       const add_gb = parseInt(document.getElementById('resizeGb').value, 10);
       if (!add_gb || add_gb < 1) return toast('Informe um valor válido em GB.', 'warn');
-      if (!confirm(`Expandir o disco da VM "${editingVm}" em +${add_gb} GB?`)) return;
+      if (!(await askConfirm(`Expandir o disco da VM "${editingVm}" em +${add_gb} GB?`, false, 'Expandir disco'))) return;
       const r = await fetch('/api/vm/resize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2229,7 +2257,7 @@ HTML_PAGE = r"""<!doctype html>
 
     async function hostPower(mode) {
       const label = mode === 'poweroff' ? 'DESLIGAR' : 'REINICIAR';
-      if (!confirm(`Tem certeza que deseja ${label} o host Debian?`)) return;
+      if (!(await askConfirm(`Tem certeza que deseja ${label} o host Debian?`, true, 'Energia do host'))) return;
       const r = await fetch('/api/host/power', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2429,7 +2457,7 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     async function runReimsUpdate(withReims = false) {
-      if (withReims && !confirm('Atualizar também o reims-ctl (pode recompilar o QEMU e levar alguns minutos)?')) return;
+      if (withReims && !(await askConfirm('Atualizar também o reims-ctl (pode recompilar o QEMU e levar alguns minutos)?', false, 'Atualizar reims-ctl'))) return;
       const r = await fetch('/api/system/update', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ with_reims: withReims })
