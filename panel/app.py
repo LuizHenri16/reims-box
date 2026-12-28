@@ -1179,6 +1179,20 @@ HTML_PAGE = r"""<!doctype html>
 
       <!-- VISAO GERAL -->
       <section id="tab-overview" class="section active">
+        <div id="onboardingCard" class="card" style="display:none;margin-bottom:16px;border-color:rgba(233,245,157,.35)">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Bem-vindo ao ReimsBox</h2>
+              <p class="card-sub">Configure sua primeira máquina virtual macOS sem precisar de terminal</p>
+            </div>
+            <span class="status-pill warn"><span class="dot"></span>Primeiro uso</span>
+          </div>
+          <div class="btn-row" style="flex-wrap:wrap;gap:10px">
+            <button class="btn sm" onclick="switchTab('system'); loadWifi(true)">1. Conectar Wi-Fi</button>
+            <button class="btn primary sm" onclick="switchTab('create')">2. Criar VM macOS</button>
+            <button class="btn sm" onclick="switchTab('system')">3. Configurar Boot</button>
+          </div>
+        </div>
         <div class="dash-grid">
           <div class="card">
             <div class="card-head">
@@ -2824,6 +2838,8 @@ HTML_PAGE = r"""<!doctype html>
         }
 
         renderAllVms();
+        const obCard = document.getElementById('onboardingCard');
+        if (obCard) obCard.style.display = lastVms.length === 0 ? 'block' : 'none';
         document.getElementById('vmRaw').textContent = d.vm_list || 'Nenhuma VM listada.';
         document.getElementById('logOut').textContent = d.log || 'Nenhum log ainda.';
 
