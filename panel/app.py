@@ -1908,6 +1908,18 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "presets": presets})
             return
 
+        if path == "/api/system/repair":
+            repair_script = str(Path(__file__).resolve().parent.parent / "scripts" / "setup-all.sh")
+            ok, msg = start_background_task(
+                "Reparar / Reaplicar Host",
+                ["bash", repair_script, "--repair"],
+            )
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                return
+            self.send_json({"ok": True, "message": "Reparo unificado iniciado! Acompanhe na aba Logs."})
+            return
+
         if path == "/api/system/update":
             upd_script = str(Path(__file__).resolve().parent.parent / "scripts" / "update.sh")
             with_reims = bool(body.get("with_reims", False))

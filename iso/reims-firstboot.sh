@@ -69,27 +69,12 @@ chmod 0440 "${SUDOERS_TMP}"
 
 OVERALL_OK=1
 
-# 1. Instalacao principal (pacotes, kernel backports, GPU, audio/PipeWire, labwc, reims-ctl, painel)
+# 1. Instalacao principal (pacotes, kernel backports, GPU, reims-ctl, painel e setup-all.sh)
 run_stage "01-install" su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./install.sh" || OVERALL_OK=0
 
-# 2. Garantir migracao Wi-Fi para NetworkManager (para redes aparecerem no painel)
-if [[ -x "${PROJECT_DIR}/scripts/enable-wifi-nm.sh" ]]; then
-  run_stage "02-wifi-nm" su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./scripts/enable-wifi-nm.sh --yes" || true
-fi
-
-# 3. Garantir audio PipeWire/WirePlumber ativo para o usuario (audio + microfone)
-run_stage "03-audio" su - "${TARGET_USER}" -c "systemctl --user enable --now pipewire pipewire-pulse wireplumber >/dev/null 2>&1 || true" || true
-
-# 4. Configurar modo de boot padrao (Painel Visual fullscreen) e auto-CLI
-run_stage "04-boot-mode" su - "${TARGET_USER}" -c "
-  cd '${PROJECT_DIR}' && ./scripts/enable-autostart.sh --cli-on || true
-  mkdir -p ~/.config/reims-book
-  echo panel > ~/.config/reims-book/boot-mode
-" || true
-
-# 5. Reaplicar tema GRUB caso o update-grub do kernel backports tenha mudado a config
-if [[ -x "${PROJECT_DIR}/scripts/install-grub-theme.sh" && -d /boot/grub ]]; then
-  run_stage "05-grub" su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./scripts/install-grub-theme.sh" || true
+# 2. Garantir reparo/pos-configuracao unificada (Wi-Fi NM, audio PipeWire, monitor, GRUB, boot-mode)
+if [[ -x "${PROJECT_DIR}/scripts/setup-all.sh" ]]; then
+  run_stage "02-setup-all" su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./scripts/setup-all.sh" || true
 fi
 
 # Desabilita o firstboot para evitar loop infinito em boots seguintes

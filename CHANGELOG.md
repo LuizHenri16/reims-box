@@ -3,6 +3,7 @@
 ## [Unreleased]
 ### Adicionado
 - **Seletor de taxa de atualização (Hz) do monitor:** `scripts/configure-display.sh` detecta dinamicamente o conector DRM `connected` (notebook ou desktop) e aplica resolução/Hz via `wlr-randr`; painel web adiciona `/api/display` e card **Monitor & Taxa de Atualização (Hz)** na aba **Sistema**.
+- **Script unificado `scripts/setup-all.sh` ("Reparar tudo"):** configura/repara de uma só vez tuning (`sysctl`/`zram`/`journald`), PipeWire/WirePlumber, monitor/`labwc`, controles térmicos/bateria (DMI), migração Wi-Fi → NetworkManager, GRUB/Plymouth e padrões de boot. Disponível via `reimsbox repair` e botão **Reparar tudo** no painel (`/api/system/repair`).
 - **Monitoramento visual aprimorado no painel:** grade de telemetria ao vivo (`CPU`, `RAM`, `Disco`, `Temp`), sparkline com linhas de referência e exibição real do modelo do dispositivo via DMI (`sys_vendor` / `product_name`).
 ### Alterado
 - **First-boot unificado e sem loop:** `iso/reims-firstboot.sh` usa *checkpoints* por etapa (`/var/lib/reimsbox/stages/`), executa migração Wi-Fi (`NetworkManager`) + PipeWire/WirePlumber + GRUB e desabilita o serviço após concluir ou falhar.

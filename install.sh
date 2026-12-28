@@ -249,25 +249,11 @@ else
   sudo systemctl enable --now reims-panel.service
 fi
 
-if [[ -x "${PROJECT_DIR}/scripts/install-grub-theme.sh" && -d /boot/grub ]]; then
-  "${PROJECT_DIR}/scripts/install-grub-theme.sh" || echo "AVISO: nao foi possivel aplicar o tema GRUB."
-fi
-
-if [[ -x "${PROJECT_DIR}/scripts/install-plymouth-theme.sh" ]]; then
-  "${PROJECT_DIR}/scripts/install-plymouth-theme.sh" || echo "AVISO: nao foi possivel aplicar o splash Plymouth."
-fi
-
-if [[ -x "${PROJECT_DIR}/scripts/enable-laptop-controls.sh" ]]; then
-  "${PROJECT_DIR}/scripts/enable-laptop-controls.sh" || echo "AVISO: nao foi possivel configurar controles termicos/bateria."
-fi
-
-# Libera gerenciamento de Wi-Fi pelo NetworkManager (evita 'unmanaged' no painel)
-if [[ -f /etc/network/interfaces ]] && grep -qE '^\s*(allow-hotplug|auto|iface)\s+wl' /etc/network/interfaces; then
-  if [[ -z "${SSH_TTY:-}" && -x "${PROJECT_DIR}/scripts/enable-wifi-nm.sh" ]]; then
-    "${PROJECT_DIR}/scripts/enable-wifi-nm.sh" --yes || echo "AVISO: migre o Wi-Fi depois com ${PROJECT_DIR}/scripts/enable-wifi-nm.sh"
+if [[ -x "${PROJECT_DIR}/scripts/setup-all.sh" ]]; then
+  if [[ -n "${SSH_TTY:-}" ]]; then
+    "${PROJECT_DIR}/scripts/setup-all.sh" --skip-wifi || echo "AVISO: algumas etapas reportaram avisos (rode './scripts/setup-all.sh --repair' localmente)."
   else
-    echo " -> Wi-Fi em /etc/network/interfaces detectado."
-    echo "    Para controlar pelo painel, rode localmente: ${PROJECT_DIR}/scripts/enable-wifi-nm.sh"
+    "${PROJECT_DIR}/scripts/setup-all.sh" || echo "AVISO: algumas etapas reportaram avisos (veja acima ou rode './scripts/setup-all.sh --repair')."
   fi
 fi
 

@@ -256,6 +256,23 @@ async function connectWifi() {
   loadWifi(false);
 }
 
+async function runHostRepair() {
+  if (!(await askConfirm('Reaplicar tudo no host (sysctl, zram, áudio PipeWire, monitor, Wi-Fi/NetworkManager, GRUB e permissões)?', false, 'Reparar tudo'))) return;
+  const r = await fetch('/api/system/repair', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({})
+  });
+  const d = await r.json();
+  if (!r.ok) {
+    toast(d.error || 'Erro ao iniciar reparo', 'err');
+    return;
+  }
+  toast(d.message || 'Reparo iniciado!');
+  switchTab('logs');
+  refresh();
+}
+
 async function loadDisplay() {
   const sel = document.getElementById('dispHzSelect');
   const st = document.getElementById('dispStatusTxt');
