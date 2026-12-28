@@ -768,14 +768,49 @@ def connect_wifi_network(ssid: str, password: str) -> tuple[bool, str]:
     nmcli = shutil.which("nmcli", path=ENV["PATH"])
     if not nmcli:
         return False, "nmcli não encontrado (network-manager)"
+
     args = ["dev", "wifi", "connect", ssid]
     if password:
         args += ["password", password]
     rc, out, err = _run_nmcli(nmcli, args, timeout=25)
     msg = (out + (" " + err if err else "")).strip()
-    if rc != 0:
-        return False, msg or "Falha ao conectar no Wi-Fi"
-    return True, f"Conectado em '{ssid}'!"
+    if rc == 0:
+        return True, f"Conectado em '{ssid}'!"
+
+    # Fallback para erro '802-11-wireless-security.key-mgmt: property is missing'
+    low = msg.lower()
+    if password and ("key-mgmt" in low or "keymgmt" in low or "missing" in low or "faltando" in low):
+        wifi_if = ""
+        d_rc, d_out, _ = _run_nmcli(nmcli, ["-t", "-f", "DEVICE,TYPE", "dev"], timeout=6)
+        if d_rc == 0:
+            for line in d_out.splitlines():
+                parts = re.split(r"(?<!\\):", line)
+                if len(parts) >= 2 and parts[1].strip() == "wifi":
+                    wifi_if = parts[0].strip()
+                    break
+        if wifi_if:
+            _run_nmcli(nmcli, ["con", "delete", ssid], timeout=8)
+            add_rc, add_out, add_err = _run_nmcli(
+                nmcli,
+                [
+                    "con", "add", "type", "wifi",
+                    "ifname", wifi_if,
+                    "con-name", ssid,
+                    "ssid", ssid,
+                    "wifi-sec.key-mgmt", "wpa-psk",
+                    "wifi-sec.psk", password,
+                ],
+                timeout=12,
+            )
+            if add_rc == 0:
+                up_rc, up_out, up_err = _run_nmcli(nmcli, ["con", "up", ssid], timeout=25)
+                if up_rc == 0:
+                    return True, f"Conectado em '{ssid}'!"
+                msg = (up_out + (" " + up_err if up_err else "")).strip() or msg
+            else:
+                msg = (add_out + (" " + add_err if add_err else "")).strip() or msg
+
+    return False, msg or "Falha ao conectar no Wi-Fi"
 
 
 def load_eq_state() -> dict[str, Any]:
