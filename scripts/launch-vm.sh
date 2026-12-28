@@ -7,6 +7,8 @@ set -euo pipefail
 export PATH="${HOME}/.cargo/bin:${PATH}"
 export PIPEWIRE_LATENCY="${PIPEWIRE_LATENCY:-256/48000}"
 export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-20}"
+export XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
+export XCURSOR_THEME="${XCURSOR_THEME:-default}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VM_NAME="${1:-mac}"
 VK_ICD_FILE="${HOME}/.config/reims-book/vulkan-icd"

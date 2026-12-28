@@ -7,6 +7,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 URL="${1:-${REIMS_PANEL_URL:-http://127.0.0.1:8088}}"
+export XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
+export XCURSOR_THEME="${XCURSOR_THEME:-default}"
 KIOSK="${SCRIPT_DIR}/panel-kiosk.py"
 LAUNCH_FLAG="${HOME}/.local/state/reims-book/kiosk-launch-vm"
 
