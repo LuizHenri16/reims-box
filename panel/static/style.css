@@ -503,6 +503,60 @@ main {
   );
 }
 
+/* Live Telemetry Grid (Monitoring Upgrade) */
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.tele-tile {
+  background: var(--well);
+  border: 1px solid var(--border);
+  border-top: 2px solid rgba(255, 255, 255, .16);
+  border-radius: 13px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.tele-tile.mint { border-top-color: var(--mint); }
+.tele-tile.amber { border-top-color: var(--amber); }
+.tele-tile.coral { border-top-color: var(--coral); }
+.tele-label {
+  font-size: .71rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.tele-val {
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tele-sub {
+  font-size: .71rem;
+  color: var(--text-2);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spark-well { padding: 12px 14px; }
+.spark-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: .73rem;
+}
+@media (max-width: 640px) {
+  .telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* Two Signature Gauges */
 .gauges {
   display: grid;

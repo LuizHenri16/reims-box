@@ -10,8 +10,14 @@ if [[ "${EUID}" -eq 0 ]]; then
   exit 1
 fi
 
-echo "==> Carregando modulo samsung_galaxybook (se disponivel no kernel)..."
-sudo modprobe samsung_galaxybook 2>/dev/null || true
+VENDOR="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
+PRODUCT="$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)"
+echo "==> Hardware detectado: ${VENDOR:-desconhecido} ${PRODUCT:-}"
+
+if echo "${VENDOR}" | grep -qi 'samsung'; then
+  echo "==> Notebook Samsung detectado: carregando modulo samsung_galaxybook (se disponivel no kernel)..."
+  sudo modprobe samsung_galaxybook 2>/dev/null || true
+fi
 
 echo "==> Criando regra udev /etc/udev/rules.d/99-reimsbox-power.rules..."
 sudo tee /etc/udev/rules.d/99-reimsbox-power.rules >/dev/null <<'EOF'

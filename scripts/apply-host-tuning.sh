@@ -20,7 +20,7 @@ vm.swappiness = 10
 vm.vfs_cache_pressure = 100
 # Garante margem de mapeamentos de memoria para Vulkan / QEMU
 vm.max_map_count = 1048576
-# Silencia avisos inofensivos de ACPI da BIOS no console (ex.: acpi-fan Samsung)
+# Silencia avisos inofensivos de ACPI da BIOS no console (ex.: acpi-fan)
 kernel.printk = 3 4 1 3
 EOF
 

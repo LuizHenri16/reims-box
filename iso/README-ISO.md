@@ -23,7 +23,7 @@ sudo apt-get update && sudo apt-get install -y xorriso curl
 
 > Se estiver no Windows sem WSL2, basta abrir o PowerShell como administrador e rodar `wsl --install`, reiniciar e executar os passos acima dentro do Ubuntu do WSL2.
 
-## Usar a ISO no Galaxy Book2
+## Usar a ISO em desktop ou notebook
 
 1. Grave `reimsbox-debian13-amd64.iso` no pendrive (via **Ventoy** ou **Rufus em modo DD**).
 2. No menu de boot, escolha **`Instalar ReimsBox (Debian 13 - escolher particao)`**.

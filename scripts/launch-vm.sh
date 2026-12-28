@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Abre a VM macOS na tela do Galaxy Book2.
-# Se estiver em um TTY puro (sem Wayland/X11), usa o compositor ultraleve 'cage'.
+# Abre a VM macOS na tela principal do host (desktop ou notebook).
+# Se estiver em um TTY puro (sem Wayland/X11), usa o compositor leve 'labwc' (ou 'cage').
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
 export PIPEWIRE_LATENCY="${PIPEWIRE_LATENCY:-256/48000}"
@@ -41,8 +41,11 @@ if command -v labwc >/dev/null 2>&1; then
       mkdir -p -m 700 "${XDG_RUNTIME_DIR}"
     fi
   fi
+  if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
+    "${SCRIPT_DIR}/configure-display.sh" --write-rc || true
+  fi
   echo "==> TTY puro detectado. Abrindo VM '${VM_NAME}' via labwc (com tap-to-click)..."
-  exec labwc -S "bash ${SCRIPT_DIR}/run-vm-session.sh ${VM_NAME}"
+  exec labwc -S "bash ${SCRIPT_DIR}/configure-display.sh --apply-hz; exec bash ${SCRIPT_DIR}/run-vm-session.sh ${VM_NAME}"
 fi
 
 if command -v cage >/dev/null 2>&1; then

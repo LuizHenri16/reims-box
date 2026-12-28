@@ -53,8 +53,11 @@ run_kiosk() {
   fi
 
   if command -v labwc >/dev/null 2>&1; then
+    if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
+      "${SCRIPT_DIR}/configure-display.sh" --write-rc || true
+    fi
     echo "==> Abrindo Painel ReimsBox em tela cheia via labwc (Ctrl+Q para sair)..."
-    labwc -S "python3 ${KIOSK} ${URL}"
+    labwc -S "bash ${SCRIPT_DIR}/configure-display.sh --apply-hz; exec python3 ${KIOSK} ${URL}"
     return
   fi
 

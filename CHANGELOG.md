@@ -1,6 +1,13 @@
 # Changelog — ReimsBox
 
 ## [Unreleased]
+### Adicionado
+- **Seletor de taxa de atualização (Hz) do monitor:** `scripts/configure-display.sh` detecta dinamicamente o conector DRM `connected` (notebook ou desktop) e aplica resolução/Hz via `wlr-randr`; painel web adiciona `/api/display` e card **Monitor & Taxa de Atualização (Hz)** na aba **Sistema**.
+- **Monitoramento visual aprimorado no painel:** grade de telemetria ao vivo (`CPU`, `RAM`, `Disco`, `Temp`), sparkline com linhas de referência e exibição real do modelo do dispositivo via DMI (`sys_vendor` / `product_name`).
+### Alterado
+- **First-boot unificado e sem loop:** `iso/reims-firstboot.sh` usa *checkpoints* por etapa (`/var/lib/reimsbox/stages/`), executa migração Wi-Fi (`NetworkManager`) + PipeWire/WirePlumber + GRUB e desabilita o serviço após concluir ou falhar.
+- **Tema GRUB antes do 1º reboot:** `iso/preseed.cfg` aplica `scripts/install-grub-theme.sh` no `late_command` dentro de `/target`.
+- **Scripts agnósticos de hardware:** `scripts/enable-laptop-controls.sh` só carrega `samsung_galaxybook` quando o DMI indica Samsung; referências fixas a `Galaxy Book2` / `Samsung` removidas dos scripts e docs.
 
 ## v1.1.0 — 2026-12-28
 Grande evolução de usabilidade, kiosk visual fullscreen, áudio/microfone, Wi-Fi e organização do projeto.
