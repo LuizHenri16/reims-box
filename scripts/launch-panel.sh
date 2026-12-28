@@ -3,10 +3,12 @@ set -euo pipefail
 
 # Abre o painel web local do ReimsBox em tela cheia usando WebKitGTK.
 # Funciona tanto em sessao grafica quanto direto de um TTY puro (via labwc -S).
+# Se o usuario clicar em Iniciar VM no modo kiosk, fecha o painel e abre a VM em fullscreen.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 URL="${1:-${REIMS_PANEL_URL:-http://127.0.0.1:8088}}"
 KIOSK="${SCRIPT_DIR}/panel-kiosk.py"
+LAUNCH_FLAG="${HOME}/.local/state/reims-book/kiosk-launch-vm"
 
 if ! python3 -c "import gi; gi.require_version('Gtk', '3.0')" >/dev/null 2>&1; then
   echo "Erro: dependencias do WebKitGTK ausentes."
@@ -22,39 +24,57 @@ for _ in $(seq 1 10); do
   sleep 0.3
 done
 
-if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]; then
-  echo "==> Abrindo Painel ReimsBox em tela cheia (${URL})..."
-  exec python3 "${KIOSK}" "${URL}"
-fi
+rm -f "${LAUNCH_FLAG}"
 
-CUR_TTY="$(tty 2>/dev/null || true)"
-if [[ -n "${SSH_TTY:-}" || ! "${CUR_TTY}" =~ ^/dev/tty[0-9]+$ ]]; then
-  echo "Erro: o painel fullscreen (labwc/WebKitGTK) precisa ser aberto no console local (/dev/tty1), nao via SSH."
-  echo "Use o teclado do proprio notebook/desktop (Ctrl+Alt+F1 ou ao cancelar o autoboot) e rode:"
-  echo "  reimsbox-panel"
-  echo "Ou acesse pelo navegador em outro dispositivo: http://<IP_DO_HOST>:8088"
+run_kiosk() {
+  if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]; then
+    echo "==> Abrindo Painel ReimsBox em tela cheia (${URL})..."
+    python3 "${KIOSK}" "${URL}"
+    return
+  fi
+
+  CUR_TTY="$(tty 2>/dev/null || true)"
+  if [[ -n "${SSH_TTY:-}" || ! "${CUR_TTY}" =~ ^/dev/tty[0-9]+$ ]]; then
+    echo "Erro: o painel fullscreen (labwc/WebKitGTK) precisa ser aberto no console local (/dev/tty1), nao via SSH."
+    echo "Use o teclado do proprio notebook/desktop (Ctrl+Alt+F1 ou ao cancelar o autoboot) e rode:"
+    echo "  reimsbox-panel"
+    echo "Ou acesse pelo navegador em outro dispositivo: http://<IP_DO_HOST>:8088"
+    exit 1
+  fi
+
+  if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
+    UID_NUM="$(id -u)"
+    if [[ -d "/run/user/${UID_NUM}" ]]; then
+      export XDG_RUNTIME_DIR="/run/user/${UID_NUM}"
+    else
+      export XDG_RUNTIME_DIR="/tmp/reims-xdg-${UID_NUM}"
+      mkdir -p -m 700 "${XDG_RUNTIME_DIR}"
+    fi
+  fi
+
+  if command -v labwc >/dev/null 2>&1; then
+    echo "==> Abrindo Painel ReimsBox em tela cheia via labwc (Ctrl+Q para sair)..."
+    labwc -S "python3 ${KIOSK} ${URL}"
+    return
+  fi
+
+  if command -v cage >/dev/null 2>&1; then
+    echo "==> Abrindo Painel ReimsBox em tela cheia via cage (Ctrl+Q para sair)..."
+    cage -- python3 "${KIOSK}" "${URL}"
+    return
+  fi
+
+  echo "Erro: nenhum servidor grafico (Wayland/X11), labwc ou cage disponivel."
   exit 1
-fi
+}
 
-if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
-  UID_NUM="$(id -u)"
-  if [[ -d "/run/user/${UID_NUM}" ]]; then
-    export XDG_RUNTIME_DIR="/run/user/${UID_NUM}"
-  else
-    export XDG_RUNTIME_DIR="/tmp/reims-xdg-${UID_NUM}"
-    mkdir -p -m 700 "${XDG_RUNTIME_DIR}"
+run_kiosk
+
+if [[ -f "${LAUNCH_FLAG}" ]]; then
+  TARGET_VM="$(tr -d '\r\n' < "${LAUNCH_FLAG}" 2>/dev/null || true)"
+  rm -f "${LAUNCH_FLAG}"
+  if [[ -n "${TARGET_VM}" && "${TARGET_VM}" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    echo "==> Entregando tela cheia para a VM '${TARGET_VM}'..."
+    exec bash "${SCRIPT_DIR}/launch-vm.sh" "${TARGET_VM}"
   fi
 fi
-
-if command -v labwc >/dev/null 2>&1; then
-  echo "==> Abrindo Painel ReimsBox em tela cheia via labwc (Ctrl+Q para sair)..."
-  exec labwc -S "python3 ${KIOSK} ${URL}"
-fi
-
-if command -v cage >/dev/null 2>&1; then
-  echo "==> Abrindo Painel ReimsBox em tela cheia via cage (Ctrl+Q para sair)..."
-  exec cage -- python3 "${KIOSK}" "${URL}"
-fi
-
-echo "Erro: nenhum servidor grafico (Wayland/X11), labwc ou cage disponivel."
-exit 1

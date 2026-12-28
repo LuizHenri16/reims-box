@@ -41,6 +41,7 @@ CFG_DIR = HOME / ".config" / "reims-book"
 AUTOSTART_FLAG = CFG_DIR / "autostart"
 AUTOSTART_VM_FILE = CFG_DIR / "autostart-vm"
 AUTO_CLI_FLAG = CFG_DIR / "auto-cli"
+BOOT_MODE_FILE = CFG_DIR / "boot-mode"
 EQ_STATE_FILE = CFG_DIR / "audio-eq.json"
 EQ_CUSTOM_PRESETS_FILE = CFG_DIR / "audio-eq-presets.json"
 MIC_STATE_FILE = CFG_DIR / "audio-mic.json"
@@ -1107,6 +1108,7 @@ HTML_PAGE = r"""<!doctype html>
           <p id="pageSub">Visão em tempo real · Debian 13 + KVM + Vulkan</p>
         </div>
         <span id="updBadge" class="status-pill warn" style="display:none;cursor:pointer" onclick="switchTab('system'); checkUpdate(false)" title="Atualização disponível"><span class="dot"></span>Atualização</span>
+        <button id="kioskExitBtn" class="btn sm" style="display:none" onclick="window.location.href='reimsbox://exit'" title="Voltar ao terminal (Ctrl+Q)">Terminal</button>
         <span id="taskBadge" class="status-pill"><span id="taskDot" class="dot"></span><span id="taskText">Ocioso</span></span>
       </header>
 
@@ -1610,6 +1612,23 @@ HTML_PAGE = r"""<!doctype html>
             </div>
             <div class="note" style="margin-top:10px;font-size:.78rem;color:var(--muted)">
               Recuperação no SSH: <code>reimsbox --clear-pin &amp;&amp; sudo systemctl restart reims-panel</code>.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Ao cancelar o autoboot</h2>
+                <p class="card-sub">Escolha o que abre na tela local (/dev/tty1)</p>
+              </div>
+            </div>
+            <div class="btn-row" id="bootModeBtns">
+              <button class="btn sm" data-bm="panel" onclick="setBootMode('panel')">Painel Visual</button>
+              <button class="btn sm" data-bm="cli" onclick="setBootMode('cli')">CLI (reimsbox)</button>
+              <button class="btn sm" data-bm="bash" onclick="setBootMode('bash')">Bash</button>
+            </div>
+            <div class="note" style="margin-top:10px;font-size:.78rem;color:var(--muted)">
+              Com <strong>Painel Visual</strong>, o ReimsBox abre em tela cheia sem precisar de celular ou terminal.
             </div>
           </div>
 
@@ -2523,7 +2542,29 @@ HTML_PAGE = r"""<!doctype html>
       toast(d.message || 'Comando enviado.', 'warn', 5000);
     }
 
+    const IS_KIOSK = new URLSearchParams(location.search).get('kiosk') === '1';
+    if (IS_KIOSK) {
+      const kb = document.getElementById('kioskExitBtn');
+      if (kb) kb.style.display = 'inline-flex';
+    }
+
+    async function setBootMode(mode) {
+      const r = await fetch('/api/boot-mode', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode })
+      });
+      const d = await r.json();
+      if (!r.ok) return toast(d.error || 'Erro ao salvar modo de boot', 'err');
+      toast(`Modo de boot alterado para: ${mode}`);
+      refresh();
+    }
+
     async function runVmAction(action, vm) {
+      if (action === 'start' && IS_KIOSK) {
+        toast(`Abrindo "${vm}" em tela cheia...`);
+        setTimeout(() => { window.location.href = `reimsbox://launch-vm/${encodeURIComponent(vm)}`; }, 150);
+        return;
+      }
       const r = await fetch('/api/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2613,6 +2654,10 @@ HTML_PAGE = r"""<!doctype html>
         autoCliEnabled = Boolean(d.auto_cli);
         document.getElementById('autostartToggle').classList.toggle('on', autostartEnabled);
         document.getElementById('autoCliToggle').classList.toggle('on', autoCliEnabled);
+        const curBm = d.boot_mode || 'cli';
+        document.querySelectorAll('#bootModeBtns button').forEach(b => {
+          b.classList.toggle('mint', b.dataset.bm === curBm);
+        });
         if (d.recommendation) {
           document.getElementById('hwTip').innerHTML =
             `<strong>Recomendado para este hardware:</strong> ${esc(d.recommendation.cpus)} CPUs · ${esc(d.recommendation.ram_gb)} GB RAM · ${esc(d.recommendation.os_note)}`;
@@ -3288,6 +3333,14 @@ def set_pin_value(pin: str) -> None:
     os.chmod(AUTH_FILE, 0o600)
 
 
+def get_boot_mode() -> str:
+    if BOOT_MODE_FILE.exists():
+        val = BOOT_MODE_FILE.read_text(encoding="utf-8").strip().lower()
+        if val in ("panel", "cli", "bash"):
+            return val
+    return "cli" if AUTO_CLI_FLAG.exists() else "bash"
+
+
 def load_eq_state() -> dict[str, Any]:
     if EQ_STATE_FILE.exists():
         try:
@@ -3952,6 +4005,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                     "reims_available": bool(reims_bin),
                     "autostart": AUTOSTART_FLAG.exists(),
                     "auto_cli": AUTO_CLI_FLAG.exists(),
+                    "boot_mode": get_boot_mode(),
                     "boot_vm": boot_vm,
                     "pin_enabled": is_pin_enabled(),
                     "recommendation": get_hw_recommendation(),
@@ -4280,6 +4334,20 @@ class PanelHandler(BaseHTTPRequestHandler):
             elif AUTO_CLI_FLAG.exists():
                 AUTO_CLI_FLAG.unlink()
             self.send_json({"ok": True, "auto_cli": enabled})
+            return
+
+        if path == "/api/boot-mode":
+            mode = str(body.get("mode", "")).strip().lower()
+            if mode not in ("panel", "cli", "bash"):
+                self.send_json({"error": "Modo inválido"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            CFG_DIR.mkdir(parents=True, exist_ok=True)
+            BOOT_MODE_FILE.write_text(mode, encoding="utf-8")
+            if mode == "cli":
+                AUTO_CLI_FLAG.write_text("1", encoding="utf-8")
+            elif mode == "bash" and AUTO_CLI_FLAG.exists():
+                AUTO_CLI_FLAG.unlink()
+            self.send_json({"ok": True, "boot_mode": mode})
             return
 
         if path == "/api/autostart":

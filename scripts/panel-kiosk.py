@@ -4,9 +4,13 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 DEFAULT_URL = os.environ.get("REIMS_PANEL_URL", "http://127.0.0.1:8088")
+LAUNCH_FLAG = Path.home() / ".local" / "state" / "reims-book" / "kiosk-launch-vm"
 
 try:
     import gi
@@ -24,6 +28,13 @@ except (ImportError, ValueError) as exc:
         "Instale com: sudo apt-get install -y python3-gi gir1.2-webkit2-4.1\n"
     )
     sys.exit(1)
+
+
+def with_kiosk_param(url: str) -> str:
+    parsed = urlparse(url)
+    qs = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    qs.setdefault("kiosk", "1")
+    return urlunparse(parsed._replace(query=urlencode(qs)))
 
 
 class ReimsBoxKiosk(Gtk.Window):
@@ -44,14 +55,37 @@ class ReimsBoxKiosk(Gtk.Window):
         rgba.parse("#141517")
         self.webview.set_background_color(rgba)
         self.webview.connect("context-menu", lambda *_args: True)
+        self.webview.connect("decide-policy", self.on_decide_policy)
 
         self.add(self.webview)
         self.connect("destroy", Gtk.main_quit)
         self.connect("key-press-event", self.on_key_press)
 
-        self.webview.load_uri(url)
+        self.webview.load_uri(with_kiosk_param(url))
         self.show_all()
         self.fullscreen()
+
+    def on_decide_policy(self, _webview: WebKit2.WebView, decision: object, decision_type: object) -> bool:
+        if decision_type == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            nav_action = decision.get_navigation_action()  # type: ignore[attr-defined]
+            req = nav_action.get_request()
+            uri = req.get_uri() or ""
+            if uri.startswith("reimsbox://"):
+                decision.ignore()  # type: ignore[attr-defined]
+                self.handle_kiosk_uri(uri)
+                return True
+        return False
+
+    def handle_kiosk_uri(self, uri: str) -> None:
+        if uri == "reimsbox://exit":
+            Gtk.main_quit()
+            return
+        if uri.startswith("reimsbox://launch-vm/"):
+            vm_name = uri[len("reimsbox://launch-vm/"):].split("?", 1)[0].strip()
+            if re.match(r"^[A-Za-z0-9_-]+$", vm_name):
+                LAUNCH_FLAG.parent.mkdir(parents=True, exist_ok=True)
+                LAUNCH_FLAG.write_text(vm_name, encoding="utf-8")
+            Gtk.main_quit()
 
     def on_key_press(self, _widget: Gtk.Widget, event: Gdk.EventKey) -> bool:
         ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
@@ -76,6 +110,7 @@ class ReimsBoxKiosk(Gtk.Window):
 
 def main() -> None:
     url = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_URL
+    LAUNCH_FLAG.unlink(missing_ok=True)
     ReimsBoxKiosk(url)
     Gtk.main()
 

@@ -109,8 +109,13 @@ if [[ "\$(tty 2>/dev/null)" == "/dev/tty1" && -z "\${WAYLAND_DISPLAY:-}\${DISPLA
     OPEN_CLI=1
   fi
 
-  if [[ "\${OPEN_CLI}" -eq 1 && -f "\${CLI_FLAG}" ]]; then
-    python3 "${PROJECT_DIR}/scripts/reimsbox-cli.py"
+  if [[ "\${OPEN_CLI}" -eq 1 ]]; then
+    BOOT_MODE="\$(cat "\${HOME}/.config/reims-book/boot-mode" 2>/dev/null || true)"
+    if [[ "\${BOOT_MODE}" == "panel" && -f "${PROJECT_DIR}/scripts/launch-panel.sh" ]]; then
+      bash "${PROJECT_DIR}/scripts/launch-panel.sh"
+    elif [[ "\${BOOT_MODE}" == "cli" || ( -z "\${BOOT_MODE}" && -f "\${CLI_FLAG}" ) ]]; then
+      python3 "${PROJECT_DIR}/scripts/reimsbox-cli.py"
+    fi
   fi
 fi
 EOF
