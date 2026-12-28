@@ -98,7 +98,21 @@ else
   echo " -> Nenhuma interface Wi-Fi encontrada em ${IFACES}."
 fi
 
-echo "==> [4/4] Reiniciando NetworkManager..."
+echo "==> [4/4] Encerrando wpa_supplicant antigo (ifupdown) e reiniciando NetworkManager..."
+# O ifupdown deixa um wpa_supplicant por interface (-i wl... / .pid) segurando a placa;
+# isso impede o wpa_supplicant D-Bus do NetworkManager de assumir o Wi-Fi.
+for pidfile in /run/wpa_supplicant.*.pid; do
+  if [[ -f "${pidfile}" ]]; then
+    OLD_PID="$(cat "${pidfile}" 2>/dev/null || true)"
+    if [[ -n "${OLD_PID}" ]]; then
+      sudo kill "${OLD_PID}" 2>/dev/null || true
+    fi
+    sudo rm -f "${pidfile}"
+  fi
+done
+sudo pkill -f 'wpa_supplicant.*-i wl' 2>/dev/null || true
+sleep 1
+sudo systemctl restart wpa_supplicant || true
 sudo systemctl enable --now NetworkManager
 sudo systemctl restart NetworkManager
 sleep 2
