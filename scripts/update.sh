@@ -32,6 +32,8 @@ done
 
 echo "==> [1/4] Atualizando repositorio ReimsBox..."
 if [[ -d "${PROJECT_DIR}/.git" ]]; then
+  # Evita conflito por causa de chmod +x nos scripts
+  git -C "${PROJECT_DIR}" config core.fileMode false
   git -C "${PROJECT_DIR}" fetch --all --tags
   git -C "${PROJECT_DIR}" pull --ff-only
 else
