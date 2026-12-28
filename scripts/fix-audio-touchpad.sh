@@ -60,7 +60,9 @@ cat > "${HOME}/.config/labwc/rc.xml" <<EOF
     </device>
   </libinput>
   <keyboard>
-    <default/>
+    <!-- Sem <default/>: impede o labwc de capturar Alt+Tab, Alt+Space etc., repassando tudo ao macOS -->
+    <repeatRate>35</repeatRate>
+    <repeatDelay>400</repeatDelay>
   </keyboard>
 </labwc_config>
 EOF
