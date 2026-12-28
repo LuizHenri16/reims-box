@@ -178,6 +178,7 @@ set_grub_var "GRUB_GFXMODE" "\"1920x1080,auto\""
 set_grub_var "GRUB_GFXPAYLOAD_LINUX" "\"keep\""
 set_grub_var "GRUB_TIMEOUT" "5"
 set_grub_var "GRUB_DISABLE_OS_PROBER" "false"
+set_grub_var "GRUB_CMDLINE_LINUX_DEFAULT" "\"quiet loglevel=2 udev.log_level=3\""
 
 echo "==> [4/4] Rodando update-grub..."
 sudo update-grub
