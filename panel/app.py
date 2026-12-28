@@ -218,6 +218,53 @@ HTML_PAGE = r"""<!doctype html>
     }
     .engine-dot.ok { background: var(--mint); box-shadow: 0 0 10px rgba(134,239,172,.75); }
     .engine-dot.err { background: var(--coral); }
+    .rail-brand { display: none; font-weight: 700; font-size: 1rem; letter-spacing: -.01em; color: var(--text); }
+    .rail-status-lbl { display: none; font-size: .78rem; color: var(--muted); }
+
+    @media (min-width: 1024px) {
+      .app { grid-template-columns: 216px minmax(0, 1fr); }
+      .rail {
+        align-items: stretch;
+        padding: 20px 14px;
+        gap: 18px;
+      }
+      .rail-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 4px;
+      }
+      .rail-brand { display: block; }
+      .nav-list { align-items: stretch; gap: 6px; }
+      .nav-btn {
+        width: 100%;
+        height: 44px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 12px;
+        padding: 0 14px;
+        font-size: .9rem;
+        font-weight: 500;
+      }
+      .nav-btn span.lbl { display: inline; }
+      .nav-btn.active {
+        background: #ffffff;
+        color: #141517;
+      }
+      .rail-bottom {
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-start;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+      }
+      .rail-status-lbl { display: inline; }
+      main { padding: 24px 32px 48px; max-width: 1360px; }
+    }
 
     /* Main workspace */
     main {
@@ -1034,10 +1081,13 @@ HTML_PAGE = r"""<!doctype html>
 <body>
   <div class="app">
     <aside class="rail" aria-label="Navegação">
-      <div class="logo" title="ReimsBox">
-        <svg viewBox="0 0 24 24" fill="currentColor" width="26" height="26">
-          <path d="M10.5 3h3v7.5H21v3h-7.5V21h-3v-7.5H3v-3h7.5V3z" rx="2"/>
-        </svg>
+      <div class="rail-head">
+        <div class="logo" title="ReimsBox">
+          <svg viewBox="0 0 24 24" fill="currentColor" width="26" height="26">
+            <path d="M10.5 3h3v7.5H21v3h-7.5V21h-3v-7.5H3v-3h7.5V3z" rx="2"/>
+          </svg>
+        </div>
+        <span class="rail-brand">ReimsBox</span>
       </div>
 
       <nav class="nav-list">
@@ -1065,6 +1115,7 @@ HTML_PAGE = r"""<!doctype html>
 
       <div class="rail-bottom">
         <span id="sideDot" class="engine-dot ok" title="Status do reims-ctl"></span>
+        <span class="rail-status-lbl" id="sideStatusLbl">reims-ctl</span>
       </div>
     </aside>
 
@@ -2647,6 +2698,8 @@ HTML_PAGE = r"""<!doctype html>
         document.getElementById('chipEngine').textContent = d.reims_available ? 'reims-ctl' : 'ausente';
         document.getElementById('chipEngineDot').style.background = d.reims_available ? 'var(--mint)' : 'var(--coral)';
         document.getElementById('sideDot').className = d.reims_available ? 'engine-dot ok' : 'engine-dot err';
+        const sLbl = document.getElementById('sideStatusLbl');
+        if (sLbl) sLbl.textContent = d.reims_available ? 'reims-ctl pronto' : 'reims-ctl ausente';
 
         document.getElementById('heroHost').textContent = d.hostname;
         document.getElementById('heroGpu').textContent = `${d.gpu_name || 'GPU N/D'} · ${d.cpu_count} threads`;
