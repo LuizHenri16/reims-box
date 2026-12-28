@@ -46,7 +46,9 @@ chmod +x "${PROJECT_DIR}/install.sh" "${PROJECT_DIR}/scripts/"*.sh
 echo "==> [2/4] Validando sintaxe Python..."
 python3 -m py_compile "${PROJECT_DIR}/panel/app.py" "${PROJECT_DIR}/scripts/reimsbox-cli.py"
 
-if [[ -f /etc/systemd/system/reims-panel.service ]]; then
+if [[ "${REIMS_PANEL_SELF_UPDATE:-0}" -eq 1 ]]; then
+  echo "==> [3/4] Atualizacao iniciada pelo painel; reinicio automatico sera feito pelo servico."
+elif [[ -f /etc/systemd/system/reims-panel.service ]]; then
   echo "==> [3/4] Reiniciando painel web (reims-panel)..."
   sudo systemctl restart reims-panel
 else

@@ -3304,7 +3304,12 @@ def read_log_tail(max_chars: int = 14000) -> str:
         return ""
 
 
-def start_background_task(name: str, cmd: list[str]) -> tuple[bool, str]:
+def start_background_task(
+    name: str,
+    cmd: list[str],
+    extra_env: dict[str, str] | None = None,
+    restart_panel_on_ok: bool = False,
+) -> tuple[bool, str]:
     with TASK_LOCK:
         if TASK_STATE["running"]:
             return False, f"Já existe uma tarefa em execução: {TASK_STATE['name']}"
@@ -3321,12 +3326,15 @@ def start_background_task(name: str, cmd: list[str]) -> tuple[bool, str]:
     def worker() -> None:
         code = 1
         try:
+            proc_env = ENV.copy()
+            if extra_env:
+                proc_env.update(extra_env)
             with LOG_FILE.open("w", encoding="utf-8") as log:
                 log.write(f"$ {' '.join(cmd)}\n\n")
                 log.flush()
                 proc = subprocess.Popen(
                     cmd,
-                    env=ENV,
+                    env=proc_env,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     text=True,
@@ -3340,6 +3348,10 @@ def start_background_task(name: str, cmd: list[str]) -> tuple[bool, str]:
                 TASK_STATE["running"] = False
                 TASK_STATE["exit_code"] = code
                 TASK_STATE["finished_at"] = int(time.time())
+            if restart_panel_on_ok and code == 0:
+                time.sleep(0.4)
+                # Exit non-zero so systemd Restart=on-failure reloads updated app.py cleanly without sudo
+                os._exit(1)
 
     threading.Thread(target=worker, daemon=True).start()
     return True, "Iniciado"
@@ -3423,6 +3435,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             accept_enc = self.headers.get("Accept-Encoding", "")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
             if "gzip" in accept_enc:
                 body = _HTML_GZIP
                 self.send_header("Content-Encoding", "gzip")
@@ -3731,7 +3744,12 @@ class PanelHandler(BaseHTTPRequestHandler):
             upd_script = str(Path(__file__).resolve().parent.parent / "scripts" / "update.sh")
             with_reims = bool(body.get("with_reims", False))
             cmd = ["bash", upd_script] + (["--reims"] if with_reims else [])
-            ok, msg = start_background_task("Atualizar ReimsBox", cmd)
+            ok, msg = start_background_task(
+                "Atualizar ReimsBox",
+                cmd,
+                extra_env={"REIMS_PANEL_SELF_UPDATE": "1"},
+                restart_panel_on_ok=True,
+            )
             if not ok:
                 self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
                 return
