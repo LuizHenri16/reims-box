@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Desliga de verdade o backlight da tela fisica apos X minutos de inatividade
+# usando swayidle + wlopm no Wayland (labwc).
+# Uso:
+#   ./scripts/setup-screen-sleep.sh 10     # desliga a tela apos 10 minutos
+#   ./scripts/setup-screen-sleep.sh --off  # desativa o desligamento automatico da tela
+
+if [[ "${EUID}" -eq 0 ]]; then
+  echo "Erro: execute como usuario comum (nao root). O script pedira sudo quando necessario."
+  exit 1
+fi
+
+CFG_DIR="${HOME}/.config/reims-book"
+SLEEP_FILE="${CFG_DIR}/screen-sleep-mins"
+ARG="${1:-10}"
+
+mkdir -p "${CFG_DIR}"
+
+if [[ "${ARG}" == "--off" || "${ARG}" == "0" ]]; then
+  rm -f "${SLEEP_FILE}"
+  echo "Desligamento automatico da tela fisica desativado."
+  exit 0
+fi
+
+if ! [[ "${ARG}" =~ ^[0-9]+$ ]] || [[ "${ARG}" -lt 1 ]]; then
+  echo "Uso: ./scripts/setup-screen-sleep.sh <minutos> | --off"
+  exit 1
+fi
+
+echo "==> Instalando swayidle e wlopm..."
+sudo apt-get update
+sudo apt-get install -y swayidle wlopm
+
+echo "${ARG}" > "${SLEEP_FILE}"
+
+echo ""
+echo "================================================================"
+echo " Pronto! Tela fisica sera desligada apos ${ARG} min de inatividade."
+echo " - Ao mexer no mouse/touchpad ou apertar qualquer tecla, ela liga."
+echo " - Vale no proximo start da VM (reims-ctl stop mac && sudo reboot)."
+echo " - Para desativar: ./scripts/setup-screen-sleep.sh --off"
+echo " Dica: ajuste o descanso de tela do macOS para o mesmo tempo (${ARG} min)."
+echo "================================================================"

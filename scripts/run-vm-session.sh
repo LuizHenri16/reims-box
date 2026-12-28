@@ -8,7 +8,27 @@ set -euo pipefail
 export PATH="${HOME}/.cargo/bin:${PATH}"
 VM_NAME="${1:-mac}"
 PID_LOG="$(mktemp)"
-trap 'rm -f "${PID_LOG}"' EXIT
+IDLE_PID=""
+cleanup() {
+  if [[ -n "${IDLE_PID}" ]]; then
+    kill "${IDLE_PID}" 2>/dev/null || true
+  fi
+  rm -f "${PID_LOG}"
+}
+trap cleanup EXIT
+
+# Opcional: desliga o backlight real da tela via swayidle + wlopm quando ocioso
+SLEEP_FILE="${HOME}/.config/reims-book/screen-sleep-mins"
+if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1 && command -v wlopm >/dev/null 2>&1; then
+  MINS="$(tr -d ' \r\n' < "${SLEEP_FILE}" 2>/dev/null || true)"
+  if [[ "${MINS}" =~ ^[0-9]+$ ]] && [[ "${MINS}" -ge 1 ]]; then
+    SECS="$((MINS * 60))"
+    swayidle -w \
+      timeout "${SECS}" 'wlopm --off \*' \
+      resume 'wlopm --on \*' >/dev/null 2>&1 &
+    IDLE_PID="$!"
+  fi
+fi
 
 set +e
 reims-ctl start "${VM_NAME}" 2>&1 | tee "${PID_LOG}"
