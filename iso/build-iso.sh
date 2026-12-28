@@ -38,8 +38,9 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> [1/5] Preparando payload do ReimsBox..."
-mkdir -p "${WORK_DIR}/reims-book" "${WORK_DIR}/reims-firstboot" "${WORK_DIR}/boot/grub/themes/reimsbox" "${WORK_DIR}/isolinux"
+mkdir -p "${WORK_DIR}/reims-book/iso" "${WORK_DIR}/reims-firstboot" "${WORK_DIR}/boot/grub/themes/reimsbox" "${WORK_DIR}/isolinux"
 cp -a "${PROJECT_DIR}/install.sh" "${PROJECT_DIR}/README.md" "${PROJECT_DIR}/scripts" "${PROJECT_DIR}/panel" "${WORK_DIR}/reims-book/"
+cp "${SCRIPT_DIR}/reims-installer-assets.py" "${WORK_DIR}/reims-book/iso/reims-installer-assets.py"
 cp "${SCRIPT_DIR}/reims-firstboot.sh" "${WORK_DIR}/reims-firstboot/reims-firstboot.sh"
 cp "${SCRIPT_DIR}/reims-firstboot.service" "${WORK_DIR}/reims-firstboot/reims-firstboot.service"
 cp "${SCRIPT_DIR}/preseed.cfg" "${WORK_DIR}/preseed.cfg"
@@ -77,23 +78,30 @@ if [[ "${HAS_THEME}" -eq 1 ]] && command -v gzip >/dev/null 2>&1 && command -v c
   fi
 fi
 
-echo "==> [4/5] Configurando entrada grafica 'Instalar ReimsBox (Debian 13)'..."
+echo "==> [4/5] Configurando menu GRUB exclusivo ReimsBox..."
 if [[ -f "${WORK_DIR}/boot/grub/grub.cfg" ]]; then
   chmod u+w "${WORK_DIR}/boot/grub/grub.cfg"
-  if [[ "${HAS_THEME}" -eq 1 ]]; then
-    cat > "${WORK_DIR}/grub-head.cfg" <<'EOF'
-insmod all_video
-insmod gfxterm
-insmod png
-set gfxmode=1920x1080,1280x720,auto
-terminal_output gfxterm
-set theme=/boot/grub/themes/reimsbox/theme.txt
-export theme
-EOF
-    cat "${WORK_DIR}/grub-head.cfg" "${WORK_DIR}/boot/grub/grub.cfg" > "${WORK_DIR}/grub-merged.cfg"
-    mv "${WORK_DIR}/grub-merged.cfg" "${WORK_DIR}/boot/grub/grub.cfg"
-  fi
-  cat >> "${WORK_DIR}/boot/grub/grub.cfg" <<'EOF'
+  cat > "${WORK_DIR}/boot/grub/grub.cfg" <<'EOF'
+if loadfont /boot/grub/font.pf2 ; then
+  set gfxmode=1920x1080,1280x720,1024x768,auto
+  set gfxpayload=keep
+  insmod efi_gop
+  insmod efi_uga
+  insmod all_video
+  insmod gfxterm
+  insmod png
+  terminal_output gfxterm
+fi
+
+if [ -f /boot/grub/themes/reimsbox/theme.txt ]; then
+  set theme=/boot/grub/themes/reimsbox/theme.txt
+  export theme
+fi
+
+set menu_color_normal=light-gray/black
+set menu_color_highlight=light-green/black
+set default=0
+set timeout=10
 
 menuentry --hotkey=r 'Instalar ReimsBox (Grafico - escolher particao)' {
     set background_color=black
@@ -101,22 +109,36 @@ menuentry --hotkey=r 'Instalar ReimsBox (Grafico - escolher particao)' {
     initrd   /install.amd/gtk/initrd.gz
 }
 
-menuentry 'Instalar ReimsBox (Modo texto - fallback)' {
+menuentry --hotkey=t 'Instalar ReimsBox (Modo texto - fallback)' {
     set background_color=black
     linux    /install.amd/vmlinuz auto=true priority=high preseed/file=/cdrom/preseed.cfg vga=788 --- quiet
     initrd   /install.amd/initrd.gz
 }
+
+if [ "${grub_platform}" = "efi" ]; then
+  menuentry 'Configuracoes da UEFI / BIOS' {
+    fwsetup
+  }
+fi
 EOF
 fi
 
 if [[ -f "${WORK_DIR}/isolinux/txt.cfg" ]]; then
   chmod u+w "${WORK_DIR}/isolinux/txt.cfg"
-  cat >> "${WORK_DIR}/isolinux/txt.cfg" <<'EOF'
+  cat > "${WORK_DIR}/isolinux/txt.cfg" <<'EOF'
+default reimsbox
+prompt 0
+timeout 100
 
 label reimsbox
 	menu label ^Instalar ReimsBox (Grafico - escolher particao)
 	kernel /install.amd/vmlinuz
 	append auto=true priority=high preseed/file=/cdrom/preseed.cfg vga=788 initrd=/install.amd/gtk/initrd.gz --- quiet
+
+label reimsbox-text
+	menu label Instalar ReimsBox (Modo ^texto - fallback)
+	kernel /install.amd/vmlinuz
+	append auto=true priority=high preseed/file=/cdrom/preseed.cfg vga=788 initrd=/install.amd/initrd.gz --- quiet
 EOF
 fi
 

@@ -106,9 +106,10 @@ def main() -> None:
     write_png(out / "progress_hl_c.png", 8, 6, lambda x, y, w, h: (240, 169, 76, 255))
     write_png(out / "banner.png", 800, 75, banner_px)
     write_png(out / "logo.png", 128, 128, logo_px)
+    write_png(out / "logo_sm.png", 56, 56, logo_px)
 
     (out / "theme.txt").write_text(
-        """# ReimsBox ISO GRUB Theme — Grafite + Menta + Ambar
+        """# ReimsBox ISO GRUB Theme — Grafite + Lima + Menta + Ambar
 
 title-text: ""
 desktop-image: "background.png"
@@ -119,8 +120,16 @@ terminal-top: "12%"
 terminal-width: "88%"
 terminal-height: "76%"
 
++ image {
+  top = 14%
+  left = 50%-28
+  width = 56
+  height = 56
+  file = "logo_sm.png"
+}
+
 + label {
-  top = 18%
+  top = 24%
   left = 0
   width = 100%
   height = 42
@@ -130,7 +139,7 @@ terminal-height: "76%"
 }
 
 + label {
-  top = 23%
+  top = 29%
   left = 0
   width = 100%
   height = 28
@@ -140,27 +149,39 @@ terminal-height: "76%"
 }
 
 + boot_menu {
-  left = 20%
-  top = 34%
-  width = 60%
-  height = 42%
+  left = 24%
+  top = 39%
+  width = 52%
+  height = 36%
   item_color = "#bcc1cb"
   selected_item_color = "#86efac"
-  item_height = 40
-  item_padding = 14
-  item_spacing = 8
+  item_height = 44
+  item_padding = 16
+  item_spacing = 10
   item_icon_space = 12
   selected_item_pixmap_style = "select_*.png"
   scrollbar = false
 }
 
++ progress_bar {
+  id = "__timeout__"
+  left = 34%
+  top = 79%
+  width = 32%
+  height = 6
+  show_text = false
+  bg_color = "#2a2c31"
+  fg_color = "#f0a94c"
+  border_color = "#2a2c31"
+}
+
 + label {
-  top = 83%
+  top = 84%
   left = 0
   width = 100%
   height = 26
   align = "center"
-  text = "Enter: iniciar  |  Setas: navegar  |  R: instalar ReimsBox"
+  text = "Enter: instalar  |  Setas: navegar  |  R: modo grafico"
   color = "#9499a4"
 }
 """,
