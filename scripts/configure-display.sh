@@ -137,7 +137,34 @@ fi
 
 if [[ "${DO_HZ}" -eq 1 && -n "${WAYLAND_DISPLAY:-}" && -n "${CONN_NAME}" ]] && command -v wlr-randr >/dev/null 2>&1; then
   if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-    wlr-randr --output "${CONN_NAME}" --mode "${DISP_W}x${DISP_H}@${SAVED_HZ}Hz" >/dev/null 2>&1 || \
-      wlr-randr --output "${CONN_NAME}" --mode "${DISP_W}x${DISP_H}" >/dev/null 2>&1 || true
+    EXACT_MODE="$(wlr-randr 2>/dev/null | python3 - "${CONN_NAME}" "${DISP_W}x${DISP_H}" "${SAVED_HZ}" <<'PY'
+import re, sys
+conn, res, target_s = sys.argv[1], sys.argv[2], sys.argv[3]
+target = float(target_s)
+cur = ""
+best = None
+for line in sys.stdin:
+    if line and not line[0].isspace():
+        cur = line.split()[0].strip()
+        continue
+    if cur != conn:
+        continue
+    m = re.search(r"(\d+x\d+)\s*px,\s*([0-9]+(?:\.[0-9]+)?)\s*Hz", line)
+    if m and m.group(1) == res:
+        hz = float(m.group(2))
+        diff = abs(hz - target)
+        if best is None or diff < best[0]:
+            best = (diff, f"{res}@{m.group(2)}Hz")
+if best and best[0] <= 2.5:
+    print(best[1])
+PY
+)"
+    if [[ -n "${EXACT_MODE}" ]]; then
+      echo "==> Aplicando modo exato no monitor (${CONN_NAME}): ${EXACT_MODE}"
+      wlr-randr --output "${CONN_NAME}" --mode "${EXACT_MODE}" || true
+    else
+      wlr-randr --output "${CONN_NAME}" --mode "${DISP_W}x${DISP_H}@${SAVED_HZ}Hz" >/dev/null 2>&1 || \
+        wlr-randr --output "${CONN_NAME}" --mode "${DISP_W}x${DISP_H}" >/dev/null 2>&1 || true
+    fi
   fi
 fi

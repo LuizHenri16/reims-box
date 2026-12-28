@@ -356,6 +356,11 @@ def apply_display_cfg(resolution: str | None, refresh_hz: float | None) -> tuple
     wenv = _detect_wayland_env()
     if wlr_bin and wenv.get("WAYLAND_DISPLAY") and conn and conn != "N/D":
         mode = f"{target_res}@{hz_num:g}Hz" if hz_num is not None else target_res
+        if hz_num is not None and info.get("refresh_rates"):
+            # Seleciona o valor exato reportado pelo wlr-randr (ex.: 179.96Hz em vez de 180Hz)
+            best = min(info["refresh_rates"], key=lambda v: abs(float(v) - hz_num))
+            if abs(float(best) - hz_num) <= 2.5:
+                mode = f"{target_res}@{float(best):g}Hz"
         res = subprocess.run(
             [wlr_bin, "--output", conn, "--mode", mode],
             env=wenv,
