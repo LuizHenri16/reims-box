@@ -53,6 +53,22 @@ echo " Host: $(hostname) | DMI: ${VENDOR:-N/D} ${PRODUCT:-}"
 echo " Kernel: $(uname -r) | Modo: $([[ "${REPAIR_MODE}" -eq 1 ]] && echo 'Reparo' || echo 'Inicial')"
 echo "================================================================"
 
+# Garante credencial sudo valida ANTES de rodar qualquer sub-script com 'sudo tee <<EOF'
+# (evita travar esperando senha no stdin ou quando chamado sem TTY pelo painel web).
+if ! sudo -n true >/dev/null 2>&1; then
+  if [[ -t 0 ]]; then
+    echo "==> Autenticacao sudo necessaria (solicitada uma unica vez):"
+    sudo -v || { echo "Erro: falha na autenticacao sudo."; exit 1; }
+  else
+    echo "ERRO: sudo exige senha e esta execucao nao tem terminal interativo."
+    echo "Rode no terminal/SSH: reimsbox repair"
+    exit 1
+  fi
+fi
+(while true; do sleep 45; sudo -n true >/dev/null 2>&1 || exit 0; done) &
+SUDO_KEEPALIVE_PID=$!
+trap 'kill "${SUDO_KEEPALIVE_PID}" >/dev/null 2>&1 || true' EXIT
+
 # 1. Tuning de kernel (sysctl + zram + limite do journald)
 if [[ -x "${SCRIPT_DIR}/apply-host-tuning.sh" ]]; then
   run_step "Tuning do host (sysctl + zram + journald)" "${SCRIPT_DIR}/apply-host-tuning.sh"
@@ -94,7 +110,7 @@ fi
 
 # 5. Wi-Fi / NetworkManager (evita 'unmanaged' e libera busca de redes no painel)
 if [[ "${SKIP_WIFI}" -eq 0 && -x "${SCRIPT_DIR}/enable-wifi-nm.sh" ]]; then
-  if [[ -f /etc/network/interfaces ]] && grep -qE '^\s*(allow-hotplug|auto|iface)\s+wl' /etc/network/interfaces; then
+  if [[ -e /etc/network/interfaces ]] && sudo grep -qE '^\s*(allow-hotplug|auto|iface)\s+wl' /etc/network/interfaces 2>/dev/null; then
     run_step "Migracao Wi-Fi para NetworkManager" "${SCRIPT_DIR}/enable-wifi-nm.sh" --yes
   else
     ensure_nm_perms() {

@@ -20,6 +20,9 @@ if echo "${VENDOR}" | grep -qi 'samsung'; then
 fi
 
 echo "==> Criando regra udev /etc/udev/rules.d/99-reimsbox-power.rules..."
+if ! sudo -n true >/dev/null 2>&1; then
+  sudo -v
+fi
 sudo tee /etc/udev/rules.d/99-reimsbox-power.rules >/dev/null <<'EOF'
 # Permite ao grupo video ajustar limite de carga da bateria e perfil termico ACPI
 ACTION=="add|change", SUBSYSTEM=="power_supply", KERNEL=="BAT*", TEST=="charge_control_end_threshold", RUN+="/bin/chgrp video /sys%p/charge_control_end_threshold", RUN+="/bin/chmod g+w /sys%p/charge_control_end_threshold"
