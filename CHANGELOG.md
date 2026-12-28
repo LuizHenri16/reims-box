@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 ### Adicionado
+- **First-boot animado estilo appliance (`iso/reims-firstboot.sh`):** exibe checklist limpa com spinner, tempo por etapa e ícones `[✓]` / `[!]` / `[✗]` (com fallback ASCII), gravando toda a saída detalhada em `/var/log/reims-book-firstboot.log` e estado em `/var/lib/reimsbox/state.json`.
+- **Otimizações de runtime KVM / Vulkan / CPU:** cache persistente de shaders (`MESA_SHADER_CACHE_MAX_SIZE=2G`, `__GL_SHADER_DISK_CACHE_SIZE=2G`), I/O `dirty_background_ratio=5` / `dirty_ratio=15`, `transparent_hugepage=madvise`, governor `performance` enquanto a VM roda (restaurado ao sair) e log persistente em `~/.local/state/reims-book/last-session.log`.
+- **Helper compartilhado `scripts/lib-session.sh`:** unifica ambiente Wayland, `XCURSOR`, cache de GPU e preparação de `labwc/rc.xml` entre `launch-panel.sh` e `launch-vm.sh`.
+- **Chips de saúde estendidos no painel:** adiciona verificações de `zram` e `NetworkManager` em `/api/status`.
+### Corrigido
+- **Áudio em desktops multi-placa:** `scripts/setup-all.sh` agora sobe os mixers ALSA de **todas** as placas em `/proc/asound/cards` para `100% unmute` (não apenas `card 0`).
 - **Seletor de taxa de atualização (Hz) do monitor:** `scripts/configure-display.sh` detecta dinamicamente o conector DRM `connected` (notebook ou desktop) e aplica resolução/Hz via `wlr-randr`; painel web adiciona `/api/display` e card **Monitor & Taxa de Atualização (Hz)** na aba **Sistema**.
 - **Script unificado `scripts/setup-all.sh` ("Reparar tudo"):** configura/repara de uma só vez tuning (`sysctl`/`zram`/`journald`), PipeWire/WirePlumber, monitor/`labwc`, controles térmicos/bateria (DMI), migração Wi-Fi → NetworkManager, GRUB/Plymouth e padrões de boot. Disponível via `reimsbox repair` e botão **Reparar tudo** no painel (`/api/system/repair`).
 - **Monitoramento visual aprimorado no painel:** grade de telemetria ao vivo (`CPU`, `RAM`, `Disco`, `Temp`), sparkline com linhas de referência e exibição real do modelo do dispositivo via DMI (`sys_vendor` / `product_name`).

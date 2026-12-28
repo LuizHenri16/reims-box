@@ -20,11 +20,34 @@ if [[ -f "${DISP_CFG}" ]] && command -v python3 >/dev/null 2>&1; then
   fi
 fi
 VM_NAME="${1:-mac}"
+STATE_DIR="${HOME}/.local/state/reims-book"
+mkdir -p "${STATE_DIR}"
+SESSION_LOG="${STATE_DIR}/last-session.log"
 PID_LOG="$(mktemp)"
 IDLE_PID=""
+ORIG_GOVS=""
+# Registra inicio da sessao em log persistente para diagnostico rapido
+echo "=== [ReimsBox Session] $(date) | VM=${VM_NAME} | Hz=${REIMS_VGPU_WINDOW_REFRESH_RATE:-auto} ===" > "${SESSION_LOG}"
+
+# Tenta elevar governor de CPU para 'performance' enquanto a VM roda (restaura ao sair)
+set_cpu_gov() {
+  local target="$1"
+  for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+    [[ -w "${g}" ]] || continue
+    echo "${target}" > "${g}" 2>/dev/null || true
+  done
+}
+if ls /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor >/dev/null 2>&1; then
+  ORIG_GOVS="$(awk 'FNR==1{print; exit}' /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null || true)"
+  set_cpu_gov "performance"
+fi
+
 cleanup() {
   if [[ -n "${IDLE_PID}" ]]; then
     kill "${IDLE_PID}" 2>/dev/null || true
+  fi
+  if [[ -n "${ORIG_GOVS}" ]]; then
+    set_cpu_gov "${ORIG_GOVS}"
   fi
   rm -f "${PID_LOG}"
 }
@@ -44,7 +67,7 @@ if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1 && command -v
 fi
 
 set +e
-reims-ctl start "${VM_NAME}" 2>&1 | tee "${PID_LOG}"
+reims-ctl start "${VM_NAME}" 2>&1 | tee "${PID_LOG}" | tee -a "${SESSION_LOG}"
 RC="${PIPESTATUS[0]}"
 set -e
 

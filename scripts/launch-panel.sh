@@ -7,6 +7,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 URL="${1:-${REIMS_PANEL_URL:-http://127.0.0.1:8088}}"
+if [[ -f "${SCRIPT_DIR}/lib-session.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/lib-session.sh"
+  reims_setup_session_env
+fi
 KIOSK="${SCRIPT_DIR}/panel-kiosk.py"
 LAUNCH_FLAG="${HOME}/.local/state/reims-book/kiosk-launch-vm"
 
@@ -53,7 +58,9 @@ run_kiosk() {
   fi
 
   if command -v labwc >/dev/null 2>&1; then
-    if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
+    if declare -F reims_prepare_display_rc >/dev/null 2>&1; then
+      reims_prepare_display_rc "${SCRIPT_DIR}"
+    elif [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
       "${SCRIPT_DIR}/configure-display.sh" --write-rc || true
     fi
     echo "==> Abrindo Painel ReimsBox em tela cheia via labwc (Ctrl+Q para sair)..."
