@@ -285,6 +285,16 @@ if [[ -x "${PROJECT_DIR}/scripts/enable-laptop-controls.sh" ]]; then
   "${PROJECT_DIR}/scripts/enable-laptop-controls.sh" || echo "AVISO: nao foi possivel configurar controles termicos/bateria."
 fi
 
+# Libera gerenciamento de Wi-Fi pelo NetworkManager (evita 'unmanaged' no painel)
+if [[ -f /etc/network/interfaces ]] && grep -qE '^\s*(allow-hotplug|auto|iface)\s+wl' /etc/network/interfaces; then
+  if [[ -z "${SSH_TTY:-}" && -x "${PROJECT_DIR}/scripts/enable-wifi-nm.sh" ]]; then
+    "${PROJECT_DIR}/scripts/enable-wifi-nm.sh" --yes || echo "AVISO: migre o Wi-Fi depois com ${PROJECT_DIR}/scripts/enable-wifi-nm.sh"
+  else
+    echo " -> Wi-Fi em /etc/network/interfaces detectado."
+    echo "    Para controlar pelo painel, rode localmente: ${PROJECT_DIR}/scripts/enable-wifi-nm.sh"
+  fi
+fi
+
 HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 echo ""
 echo "================================================================"
