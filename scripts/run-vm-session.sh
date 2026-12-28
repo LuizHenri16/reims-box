@@ -10,6 +10,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
   bash "${SCRIPT_DIR}/configure-display.sh" --apply-hz || true
 fi
+# Exporta REIMS_VGPU_WINDOW_REFRESH_RATE para que o reims-vgpu ofereca os Hz escolhidos ao macOS
+DISP_CFG="${HOME}/.config/reims-book/display.json"
+if [[ -f "${DISP_CFG}" ]] && command -v python3 >/dev/null 2>&1; then
+  SAVED_HZ="$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read()); v=d.get("refresh_hz"); print(v if v else "")' "${DISP_CFG}" 2>/dev/null || true)"
+  if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    export REIMS_VGPU_WINDOW_REFRESH_RATE="${SAVED_HZ}"
+    echo "==> REIMS_VGPU_WINDOW_REFRESH_RATE=${REIMS_VGPU_WINDOW_REFRESH_RATE}"
+  fi
+fi
 VM_NAME="${1:-mac}"
 PID_LOG="$(mktemp)"
 IDLE_PID=""
