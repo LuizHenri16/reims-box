@@ -95,7 +95,7 @@ DISP_H="${TARGET_RES#*x}"
 
 if [[ "${DO_RC}" -eq 1 ]]; then
   mkdir -p "${HOME}/.config/labwc"
-  if [[ ! -f "${RC_FILE}" ]] || ! grep -q "ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\"" "${RC_FILE}" 2>/dev/null; then
+  if [[ ! -f "${RC_FILE}" ]] || ! grep -q "ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\"" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null; then
     cat > "${RC_FILE}" <<EOF
 <?xml version="1.0"?>
 <labwc_config>
@@ -127,6 +127,13 @@ if [[ "${DO_RC}" -eq 1 ]]; then
     <keybind key="A-F11"><action name="None" /></keybind>
     <keybind key="W-Tab"><action name="None" /></keybind>
     <keybind key="W-space"><action name="None" /></keybind>
+    <!-- Libera teclas de volume e brilho para passar direto ao macOS (como no cage) -->
+    <keybind key="XF86AudioRaiseVolume"><action name="None" /></keybind>
+    <keybind key="XF86AudioLowerVolume"><action name="None" /></keybind>
+    <keybind key="XF86AudioMute"><action name="None" /></keybind>
+    <keybind key="XF86AudioMicMute"><action name="None" /></keybind>
+    <keybind key="XF86MonBrightnessUp"><action name="None" /></keybind>
+    <keybind key="XF86MonBrightnessDown"><action name="None" /></keybind>
     <repeatRate>35</repeatRate>
     <repeatDelay>400</repeatDelay>
   </keyboard>

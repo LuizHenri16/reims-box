@@ -95,6 +95,14 @@ EOF
   if [[ "${REPAIR_MODE}" -eq 1 ]]; then
     systemctl --user restart pipewire pipewire-pulse wireplumber >/dev/null 2>&1 || true
   fi
+  # Eleva mixers ALSA de hardware (Master/PCM/Front/Speaker) para 100% unmute
+  # (evita som mudo abaixo de ~55% em desktops com curva de dB acentuada).
+  if command -v amixer >/dev/null 2>&1; then
+    for ctl in Master PCM Front Speaker Headphone; do
+      amixer -q sset "${ctl}" 100% unmute 2>/dev/null || true
+    done
+    sudo alsactl store >/dev/null 2>&1 || true
+  fi
 }
 run_step "Audio PipeWire / WirePlumber" ensure_audio
 
