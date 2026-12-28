@@ -132,10 +132,25 @@ if echo "${GPU_LINES}" | grep -qi 'nvidia'; then
   if [[ "${SKIP_NVIDIA}" -eq 1 ]]; then
     echo " -> NVIDIA detectada, pulando instalacao (--skip-nvidia)."
   else
-    echo " -> NVIDIA detectada: instalando headers + nvidia-driver + libs Vulkan..."
+    echo " -> NVIDIA detectada: instalando headers + driver oficial NVIDIA (debian13/cuda-keyring)..."
     sudo apt-get install -y -t trixie-backports linux-headers-amd64 || sudo apt-get install -y linux-headers-amd64 || true
-    sudo apt-get install -y nvidia-driver nvidia-vulkan-icd || \
-      echo "AVISO: falha ao instalar nvidia-driver automaticamente. Desative o Secure Boot na BIOS se necessario."
+    # O nvidia-driver 550 do trixie stable e antigo demais para kernels 7.x (backports).
+    # Usamos o repositorio oficial da NVIDIA para Debian 13 (branches 580+/590+).
+    CUDA_KEYRING_DEB="$(mktemp --suffix=.deb)"
+    if curl -fsSL -o "${CUDA_KEYRING_DEB}" "https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/cuda-keyring_1.1-1_all.deb"; then
+      sudo dpkg -i "${CUDA_KEYRING_DEB}"
+      rm -f "${CUDA_KEYRING_DEB}"
+      sudo apt-get update
+      # nvidia-open e recomendado para Turing+ (GTX 16 / RTX 20/30/40/50)
+      sudo apt-get install -y nvidia-open || sudo apt-get install -y cuda-drivers || \
+        echo "AVISO: falha ao instalar driver oficial NVIDIA. Desative o Secure Boot na BIOS se necessario."
+    else
+      rm -f "${CUDA_KEYRING_DEB}"
+      echo "AVISO: nao foi possivel baixar cuda-keyring da NVIDIA; tentando trixie-backports..."
+      sudo apt-get install -y -t trixie-backports nvidia-driver nvidia-vulkan-icd || \
+        sudo apt-get install -y nvidia-driver nvidia-vulkan-icd || \
+        echo "AVISO: falha ao instalar nvidia-driver automaticamente."
+    fi
   fi
 fi
 
