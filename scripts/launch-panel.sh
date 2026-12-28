@@ -74,7 +74,24 @@ if [[ -f "${LAUNCH_FLAG}" ]]; then
   TARGET_VM="$(tr -d '\r\n' < "${LAUNCH_FLAG}" 2>/dev/null || true)"
   rm -f "${LAUNCH_FLAG}"
   if [[ -n "${TARGET_VM}" && "${TARGET_VM}" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    SKIP_POWEROFF="${HOME}/.local/state/reims-book/no-poweroff-once"
+    rm -f "${SKIP_POWEROFF}"
     echo "==> Entregando tela cheia para a VM '${TARGET_VM}'..."
-    exec bash "${SCRIPT_DIR}/launch-vm.sh" "${TARGET_VM}"
+    if bash "${SCRIPT_DIR}/launch-vm.sh" "${TARGET_VM}"; then
+      if [[ -f "${SKIP_POWEROFF}" ]]; then
+        rm -f "${SKIP_POWEROFF}"
+        echo ""
+        echo "VM parada pelo painel."
+      else
+        echo ""
+        echo "========================================================"
+        echo " macOS encerrado. Desligando o computador em 5 segundos..."
+        echo " Pressione qualquer tecla para cancelar e ficar no Debian."
+        echo "========================================================"
+        if ! read -r -t 5 -n 1 _; then
+          systemctl poweroff
+        fi
+      fi
+    fi
   fi
 fi
