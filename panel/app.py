@@ -162,12 +162,20 @@ def get_host_health() -> list[dict[str, Any]]:
     udma_ok = Path("/dev/udmabuf").exists()
     vk_ok = bool(list(Path("/usr/share/vulkan/icd.d").glob("*.json"))) if Path("/usr/share/vulkan/icd.d").exists() else False
     pw_ok = (_RUN_DIR / "pipewire-0").exists() or (_RUN_DIR / "pulse" / "native").exists()
+    zram_ok = False
+    try:
+        zram_ok = "zram" in Path("/proc/swaps").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        pass
+    nm_ok = run_quick(["systemctl", "is-active", "NetworkManager"], timeout=3).strip() == "active"
     return [
         {"label": f"Kernel {rel.split('-')[0]}", "ok": k_ok},
         {"label": "KVM", "ok": kvm_ok},
         {"label": "udmabuf", "ok": udma_ok},
         {"label": "Vulkan", "ok": vk_ok},
         {"label": "PipeWire", "ok": pw_ok},
+        {"label": "zram", "ok": zram_ok},
+        {"label": "NM", "ok": nm_ok},
     ]
 
 

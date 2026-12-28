@@ -95,12 +95,20 @@ EOF
   if [[ "${REPAIR_MODE}" -eq 1 ]]; then
     systemctl --user restart pipewire pipewire-pulse wireplumber >/dev/null 2>&1 || true
   fi
-  # Eleva mixers ALSA de hardware (Master/PCM/Front/Speaker) para 100% unmute
-  # (evita som mudo abaixo de ~55% em desktops com curva de dB acentuada).
+  # Eleva mixers ALSA de TODAS as placas (Master/PCM/Front/Speaker/Headphone) para 100% unmute
+  # (evita mexer so na card 0 HDMI em desktops com GPU dedicada e corrige som mudo abaixo de ~55%).
   if command -v amixer >/dev/null 2>&1; then
-    for ctl in Master PCM Front Speaker Headphone; do
-      amixer -q sset "${ctl}" 100% unmute 2>/dev/null || true
-    done
+    if [[ -r /proc/asound/cards ]]; then
+      for card_id in $(awk '/^ *[0-9]+ /{print $1}' /proc/asound/cards); do
+        for ctl in Master PCM Front Surround Center LFE Speaker Headphone; do
+          amixer -c "${card_id}" -q sset "${ctl}" 100% unmute 2>/dev/null || true
+        done
+      done
+    else
+      for ctl in Master PCM Front Speaker Headphone; do
+        amixer -q sset "${ctl}" 100% unmute 2>/dev/null || true
+      done
+    fi
     sudo alsactl store >/dev/null 2>&1 || true
   fi
 }

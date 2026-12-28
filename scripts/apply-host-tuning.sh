@@ -18,6 +18,9 @@ sudo tee "${CONF}" >/dev/null <<'EOF'
 vm.swappiness = 10
 # Libera cache de metadados de forma equilibrada (evita aperto em hosts de 16 GB)
 vm.vfs_cache_pressure = 100
+# Melhora fluidez de I/O em discos qcow2 evitando engasgos por flush grande
+vm.dirty_background_ratio = 5
+vm.dirty_ratio = 15
 # Garante margem de mapeamentos de memoria para Vulkan / QEMU
 vm.max_map_count = 1048576
 # Silencia avisos inofensivos de ACPI da BIOS no console (ex.: acpi-fan)
@@ -25,6 +28,16 @@ kernel.printk = 3 4 1 3
 EOF
 
 sudo sysctl -p "${CONF}"
+
+# Transparent Hugepages em modo madvise (melhora desempenho KVM sem desperdicar RAM)
+if [[ -w /sys/kernel/mm/transparent_hugepage/enabled ]] || [[ -f /sys/kernel/mm/transparent_hugepage/enabled ]]; then
+  echo madvise | sudo tee /sys/kernel/mm/transparent_hugepage/enabled >/dev/null 2>&1 || true
+  if [[ -d /etc/tmpfiles.d ]]; then
+    sudo tee /etc/tmpfiles.d/reimsbox-thp.conf >/dev/null <<'EOF'
+w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise
+EOF
+  fi
+fi
 
 # Configura zram (swap comprimida em RAM com zstd) para evitar OOM em picos da VM/Vulkan
 ZRAM_CONF="/etc/systemd/zram-generator.conf"

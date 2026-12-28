@@ -2,11 +2,13 @@
 set -uo pipefail
 
 # Executado uma unica vez no primeiro boot do Debian 13 instalado via ISO ReimsBox.
-# Usa checkpoints por etapa para evitar loops silenciosos caso algum passo falhe.
+# Exibe uma lista animada limpa de passos no terminal (estilo appliance),
+# gravando toda a saida detalhada em /var/log/reims-book-firstboot.log.
 
 MARKER="/var/lib/reims-book-firstboot.done"
 FAILED_MARKER="/var/lib/reims-book-firstboot.failed"
 STAGE_DIR="/var/lib/reimsbox/stages"
+STATE_JSON="/var/lib/reimsbox/state.json"
 LOG="/var/log/reims-book-firstboot.log"
 SUDOERS_TMP="/etc/sudoers.d/99-reims-firstboot"
 TARGET_USER="reims"
@@ -17,49 +19,135 @@ if [[ -f "${MARKER}" ]]; then
 fi
 
 mkdir -p "${STAGE_DIR}"
-exec > >(tee -a "${LOG}") 2>&1
-echo "=== [ReimsBox First Boot] $(date) ==="
+touch "${LOG}"
+echo "=== [ReimsBox First Boot] $(date) ===" >> "${LOG}"
 
 cleanup() {
   rm -f "${SUDOERS_TMP}"
+  printf '\033[?25h' 2>/dev/null || true
 }
 trap cleanup EXIT
 
-run_stage() {
-  local name="$1"
-  shift
-  local flag="${STAGE_DIR}/${name}.done"
+# Cores e icones com fallback ASCII caso o console nao seja UTF-8
+C_RESET='\033[0m'
+C_BOLD='\033[1m'
+C_MINT='\033[38;2;134;239;172m'
+C_AMBER='\033[38;2;240;169;76m'
+C_CORAL='\033[38;2;240;131;123m'
+C_DIM='\033[2m'
+C_LIME='\033[38;2;233;245;157m'
+
+if locale charmap 2>/dev/null | grep -qi 'UTF-8'; then
+  ICON_OK="✓"
+  ICON_WARN="!"
+  ICON_ERR="✗"
+  FRAMES=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
+else
+  ICON_OK="+"
+  ICON_WARN="!"
+  ICON_ERR="x"
+  FRAMES=("-" "\\" "|" "/")
+fi
+
+VENDOR="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
+PRODUCT="$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)"
+HOST_DESC="${VENDOR:-Host} ${PRODUCT:-}"
+
+# Cabecalho limpo no console
+clear 2>/dev/null || true
+printf '\033[?25l' 2>/dev/null || true
+echo ""
+printf "  ${C_LIME}${C_BOLD}ReimsBox${C_RESET} ${C_DIM}— Configuração Inicial${C_RESET}\n"
+printf "  ${C_DIM}Host: $(hostname) · ${HOST_DESC}${C_RESET}\n"
+printf "  ${C_DIM}Log detalhado: ${LOG}${C_RESET}\n"
+echo ""
+
+write_state_json() {
+  local status="$1"
+  local failed_stage="${2:-}"
+  python3 - "${STATE_JSON}" "${status}" "${failed_stage}" "${LOG}" <<'PY' >/dev/null 2>&1 || true
+import datetime, json, sys
+path, status, failed_stage, log_path = sys.argv[1:5]
+payload = {
+    "status": status,
+    "failed_stage": failed_stage or None,
+    "log": log_path,
+    "updated_at": datetime.datetime.utcnow().isoformat() + "Z",
+}
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(payload, fh, indent=2)
+PY
+}
+
+# Executa um passo com spinner animado e tempo decorrido; toda saida vai para $LOG
+run_stage_ui() {
+  local key="$1"
+  local label="$2"
+  local fatal="$3" # 1 = fatal, 0 = aviso opcional
+  shift 3
+
+  local flag="${STAGE_DIR}/${key}.done"
   if [[ -f "${flag}" ]]; then
-    echo " -> Etapa '${name}' ja concluida, pulando."
+    printf "  ${C_MINT}[${ICON_OK}]${C_RESET} %s ${C_DIM}(já concluído)${C_RESET}\n" "${label}"
     return 0
   fi
-  echo "==> [First Boot] Executando etapa: ${name}..."
-  if "$@"; then
+
+  echo "" >> "${LOG}"
+  echo ">>> [Stage: ${key}] ${label} ($(date))" >> "${LOG}"
+  write_state_json "running:${key}" ""
+
+  local start_ts
+  start_ts="$(date +%s)"
+
+  ("$@") >> "${LOG}" 2>&1 &
+  local pid=$!
+  local i=0
+  local n_frames="${#FRAMES[@]}"
+
+  while kill -0 "${pid}" 2>/dev/null; do
+    local now elapsed frame
+    now="$(date +%s)"
+    elapsed="$((now - start_ts))"
+    frame="${FRAMES[$((i % n_frames))]}"
+    printf "\r\033[2K  ${C_AMBER}[%s]${C_RESET} %s ${C_DIM}(%ss)${C_RESET}" "${frame}" "${label}" "${elapsed}"
+    i=$((i + 1))
+    sleep 0.15
+  done
+
+  local rc=0
+  wait "${pid}" || rc=$?
+  local total_s="$(( $(date +%s) - start_ts ))"
+
+  if [[ "${rc}" -eq 0 ]]; then
     touch "${flag}"
+    printf "\r\033[2K  ${C_MINT}[${ICON_OK}]${C_RESET} %s ${C_DIM}(%ss)${C_RESET}\n" "${label}" "${total_s}"
+    return 0
+  elif [[ "${fatal}" -eq 0 ]]; then
+    printf "\r\033[2K  ${C_AMBER}[${ICON_WARN}]${C_RESET} %s ${C_DIM}(aviso, exit %d — veja o log)${C_RESET}\n" "${label}" "${rc}"
     return 0
   else
-    local rc=$?
-    echo "ERRO: etapa '${name}' falhou (exit ${rc}). Veja ${LOG}."
+    printf "\r\033[2K  ${C_CORAL}[${ICON_ERR}]${C_RESET} %s ${C_DIM}(falhou, exit %d)${C_RESET}\n" "${label}" "${rc}"
+    write_state_json "failed" "${key}"
     return "${rc}"
   fi
 }
 
-# Aguarda ate 60s por conectividade de rede (cabo/Wi-Fi)
-echo "Aguardando rede..."
-NET_OK=0
-for _ in $(seq 1 30); do
-  if getent hosts deb.debian.org >/dev/null 2>&1; then
-    NET_OK=1
-    break
-  fi
-  sleep 2
-done
+wait_for_network() {
+  for _ in $(seq 1 30); do
+    if getent hosts deb.debian.org >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
 
-if [[ "${NET_OK}" -ne 1 ]]; then
-  echo "AVISO: Sem acesso a deb.debian.org no primeiro boot."
-  echo "Conecte na internet (cabo ou Wi-Fi) e rode manualmente:"
-  echo "  cd ${PROJECT_DIR} && ./install.sh"
+# 1. Conectividade de rede
+if ! run_stage_ui "00-network" "Conectividade de rede (deb.debian.org)" 1 wait_for_network; then
   echo "no-network" > "${FAILED_MARKER}"
+  echo ""
+  printf "  ${C_CORAL}Sem acesso à internet no primeiro boot.${C_RESET}\n"
+  printf "  Conecte via cabo/Wi-Fi e rode: ${C_BOLD}cd ${PROJECT_DIR} && ./install.sh${C_RESET}\n\n"
   exit 1
 fi
 
@@ -69,35 +157,32 @@ chmod 0440 "${SUDOERS_TMP}"
 
 OVERALL_OK=1
 
-# 1. Instalacao principal (pacotes, kernel backports, GPU, reims-ctl, painel e setup-all.sh)
-run_stage "01-install" su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./install.sh" || OVERALL_OK=0
+# 2. Instalacao principal (kernel 7.3+, GPU, audio, labwc, reims-ctl, painel)
+run_stage_ui "01-install" "Sistema base, kernel 7.3+, GPU e reims-ctl" 1 \
+  su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./install.sh" || OVERALL_OK=0
 
-# 2. Garantir reparo/pos-configuracao unificada (Wi-Fi NM, audio PipeWire, monitor, GRUB, boot-mode)
+# 3. Configuracao unificada (tuning/zram, ALSA 100%, monitor/Hz, Wi-Fi NM, GRUB, boot-mode)
 if [[ -x "${PROJECT_DIR}/scripts/setup-all.sh" ]]; then
-  run_stage "02-setup-all" su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./scripts/setup-all.sh" || true
+  run_stage_ui "02-setup-all" "Áudio, monitor, Wi-Fi, zram e tema GRUB" 0 \
+    su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./scripts/setup-all.sh" || true
 fi
 
-# Desabilita o firstboot para evitar loop infinito em boots seguintes
+# Desabilita o firstboot para nunca entrar em loop em boots seguintes
 systemctl disable reims-firstboot.service >/dev/null 2>&1 || true
 
+echo ""
 if [[ "${OVERALL_OK}" -eq 1 ]]; then
   rm -f "${FAILED_MARKER}"
   touch "${MARKER}"
-  echo ""
-  echo "================================================================"
-  echo " [ReimsBox First Boot] Concluido com sucesso!"
-  echo "================================================================"
-  echo " No proximo boot, o Painel Visual (reimsbox-panel) abre direto."
-  echo " Recomenda-se trocar a senha padrao com: passwd"
-  echo " Reinicie com: sudo reboot"
+  write_state_json "done" ""
+  printf "  ${C_MINT}${C_BOLD}Configuração concluída com sucesso!${C_RESET}\n"
+  printf "  ${C_DIM}No próximo boot, o Painel Visual (reimsbox-panel) abre direto.${C_RESET}\n"
+  printf "  ${C_DIM}Troque a senha padrão com:${C_RESET} ${C_BOLD}passwd${C_RESET}\n"
+  printf "  ${C_DIM}Reinicie com:${C_RESET} ${C_BOLD}sudo reboot${C_RESET}\n\n"
 else
   echo "stage-failed" > "${FAILED_MARKER}"
-  echo ""
-  echo "================================================================"
-  echo " [ReimsBox First Boot] Finalizado com avisos/erros."
-  echo "================================================================"
-  echo " O servico foi desabilitado para evitar loop no boot."
-  echo " Revise o log em: ${LOG}"
-  echo " Para tentar novamente: sudo rm -f ${FAILED_MARKER} && sudo systemctl enable --now reims-firstboot.service"
+  printf "  ${C_CORAL}${C_BOLD}Finalizado com erro (serviço desabilitado para evitar loop).${C_RESET}\n"
+  printf "  ${C_DIM}Consulte:${C_RESET} ${C_BOLD}${LOG}${C_RESET}\n"
+  printf "  ${C_DIM}Reexecutar:${C_RESET} ${C_BOLD}sudo rm -f ${FAILED_MARKER} && sudo systemctl enable --now reims-firstboot.service${C_RESET}\n\n"
   exit 1
 fi
