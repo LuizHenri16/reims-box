@@ -43,6 +43,13 @@ fi
 VM_PID="$(sed -nE 's/.*running, pid ([0-9]+).*/\1/p' "${PID_LOG}" | tail -n 1 || true)"
 
 if [[ -n "${VM_PID}" ]]; then
+  # Prioriza CPU e I/O do processo da VM (se permitido pelo sistema) para menor latencia
+  if command -v ionice >/dev/null 2>&1; then
+    ionice -c 2 -n 0 -p "${VM_PID}" >/dev/null 2>&1 || true
+  fi
+  if command -v renice >/dev/null 2>&1; then
+    renice -n -5 -p "${VM_PID}" >/dev/null 2>&1 || true
+  fi
   while kill -0 "${VM_PID}" 2>/dev/null; do
     sleep 2
   done
