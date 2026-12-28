@@ -62,13 +62,13 @@ cat > "${HOME}/.config/labwc/rc.xml" <<EOF
   <keyboard>
     <default />
     <!-- Limpa atalhos do labwc para passar tudo direto ao macOS -->
-    <keybind key="A-Tab" />
-    <keybind key="A-S-Tab" />
-    <keybind key="A-space" />
-    <keybind key="A-F4" />
-    <keybind key="A-F11" />
-    <keybind key="W-Tab" />
-    <keybind key="W-space" />
+    <keybind key="A-Tab"><action name="None" /></keybind>
+    <keybind key="A-S-Tab"><action name="None" /></keybind>
+    <keybind key="A-space"><action name="None" /></keybind>
+    <keybind key="A-F4"><action name="None" /></keybind>
+    <keybind key="A-F11"><action name="None" /></keybind>
+    <keybind key="W-Tab"><action name="None" /></keybind>
+    <keybind key="W-space"><action name="None" /></keybind>
     <repeatRate>35</repeatRate>
     <repeatDelay>400</repeatDelay>
   </keyboard>
