@@ -45,9 +45,20 @@ TARGET_USER="${USER}"
 IFACES="/etc/network/interfaces"
 NM_CONF="/etc/NetworkManager/NetworkManager.conf"
 
-echo "==> [1/4] Adicionando '${TARGET_USER}' ao grupo 'netdev'..."
+echo "==> [1/4] Adicionando '${TARGET_USER}' ao grupo 'netdev' e liberando Polkit para o painel..."
 if getent group netdev >/dev/null 2>&1; then
   sudo usermod -aG netdev "${TARGET_USER}" || true
+fi
+if [[ -d /etc/polkit-1/rules.d ]]; then
+  sudo tee /etc/polkit-1/rules.d/50-reimsbox-networkmanager.rules >/dev/null <<'EOF'
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
+        subject.isInGroup("netdev")) {
+        return polkit.Result.YES;
+    }
+});
+EOF
+  sudo chmod 0644 /etc/polkit-1/rules.d/50-reimsbox-networkmanager.rules
 fi
 
 echo "==> [2/4] Habilitando managed=true no NetworkManager..."
@@ -115,6 +126,9 @@ sleep 1
 sudo systemctl restart wpa_supplicant || true
 sudo systemctl enable --now NetworkManager
 sudo systemctl restart NetworkManager
+if [[ -f /etc/systemd/system/reims-panel.service ]]; then
+  sudo systemctl restart reims-panel || true
+fi
 sleep 2
 
 if [[ -n "${SAVED_SSID}" ]]; then
