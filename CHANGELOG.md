@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Adicionado
+- **Proteção contra OOM (`zram` + limite do `journald`):** `install.sh` instala `systemd-zram-generator` e `scripts/apply-host-tuning.sh` configura `zram` (`zstd`, `min(ram / 2, 4096)`, prioridade `100`), limita o `systemd-journald` (`RuntimeMaxUse=16M`, `SystemMaxUse=64M`) e ajusta `vm.vfs_cache_pressure = 100` para hosts com RAM justa (ex.: 16 GB).
 - **CI (GitHub Actions):** workflow `.github/workflows/ci.yml` validando sintaxe Bash, `py_compile`, quebras LF e SVGs.
 - **Atualizador `scripts/update.sh` e `reimsbox update`:** atualiza scripts/painel via `git pull`, valida `py_compile`, reinicia `reims-panel` e suporta `--reims`.
 - **Painel PWA + alerta de disco:** `/manifest.json`, `/icon.svg` e aviso visual quando o disco livre cai abaixo de 20 GB.
