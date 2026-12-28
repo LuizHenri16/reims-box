@@ -743,6 +743,25 @@ def get_quantum() -> int:
     return 256
 
 
+def _pin_pipewire_quantum(quantum: int) -> None:
+    pw_meta = shutil.which("pw-metadata", path=ENV["PATH"])
+    if pw_meta:
+        run_quick([pw_meta, "-n", "settings", "0", "clock.force-quantum", str(quantum)], timeout=4)
+        run_quick([pw_meta, "-n", "settings", "0", "clock.force-rate", "48000"], timeout=4)
+
+
+def _move_active_streams_to_sink(sink_name: str) -> None:
+    pactl = shutil.which("pactl", path=ENV["PATH"])
+    if not pactl:
+        return
+    run_quick([pactl, "set-default-sink", sink_name], timeout=4)
+    out = run_quick([pactl, "list", "short", "sink-inputs"], timeout=4)
+    for line in out.splitlines():
+        parts = line.split()
+        if parts and parts[0].isdigit():
+            run_quick([pactl, "move-sink-input", parts[0], sink_name], timeout=4)
+
+
 def set_quantum(quantum: int) -> tuple[bool, str]:
     if quantum not in (128, 256, 512, 1024):
         return False, "Quantum invalido (use 128, 256, 512 ou 1024)."
@@ -770,6 +789,8 @@ def set_quantum(quantum: int) -> tuple[bool, str]:
     )
     if res.returncode != 0:
         return False, f"Salvo, mas falhou ao reiniciar PipeWire: {(res.stderr or res.stdout).strip()}"
+    time.sleep(0.5)
+    _pin_pipewire_quantum(quantum)
     return True, f"Latência ajustada para quantum {quantum}!"
 
 
@@ -1089,12 +1110,12 @@ def write_pipewire_eq(enabled: bool, gains: list[int]) -> tuple[bool, str]:
     )
     if res.returncode != 0:
         return False, f"Config salva, mas falhou ao reiniciar PipeWire: {(res.stderr or res.stdout).strip()}"
+    q = get_quantum()
+    time.sleep(0.8)
+    _pin_pipewire_quantum(q)
     if enabled and any(g != 0 for g in gains):
-        pactl = shutil.which("pactl", path=ENV["PATH"])
-        if pactl:
-            time.sleep(0.8)
-            run_quick([pactl, "set-default-sink", "effect_input.reimsbox_eq"], timeout=4)
-    return True, "Equalização aplicada e PipeWire reiniciado!"
+        _move_active_streams_to_sink("effect_input.reimsbox_eq")
+    return True, f"Equalização aplicada (quantum {q} travado)!"
 
 
 def scan_audio_plugins() -> dict[str, Any]:
