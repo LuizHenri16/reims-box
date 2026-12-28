@@ -1103,7 +1103,7 @@ HTML_PAGE = r"""<!doctype html>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
           <span class="lbl">Áudio</span>
         </button>
-        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); checkUpdate(false)" title="Sistema & Atualizações">
+        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); checkUpdate(false); loadWifi(false)" title="Sistema & Atualizações">
           <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           <span class="lbl">Sistema</span>
         </button>
@@ -1636,6 +1636,24 @@ HTML_PAGE = r"""<!doctype html>
           <div class="card">
             <div class="card-head">
               <div>
+                <h2 class="card-title">Rede &amp; Wi-Fi</h2>
+                <p class="card-sub" id="wifiStatusTxt">Conecte direto pelo painel (NetworkManager)</p>
+              </div>
+              <button class="btn sm" onclick="withLoading(this, () => loadWifi(true))">Buscar redes</button>
+            </div>
+            <div style="margin-bottom:10px">
+              <label class="field-lbl" for="wifiSelect">Rede Wi-Fi</label>
+              <select id="wifiSelect" style="width:100%"><option value="">Toque em "Buscar redes"</option></select>
+            </div>
+            <div class="btn-row">
+              <input id="wifiPass" type="password" placeholder="Senha da rede (vazio se aberta)" style="flex:1;min-width:140px">
+              <button class="btn primary sm" onclick="withLoading(this, connectWifi)">Conectar</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
                 <h2 class="card-title">GPU Vulkan (multi-GPU)</h2>
                 <p class="card-sub">Escolha qual GPU o macOS usa ao iniciar</p>
               </div>
@@ -2024,6 +2042,44 @@ HTML_PAGE = r"""<!doctype html>
       if (!r.ok) { const d = await r.json(); return toast(d.error || 'Erro', 'err'); }
       toast(`"${name}" definida como boot padrão.`);
       refresh();
+    }
+
+    async function loadWifi(rescan = false) {
+      try {
+        const r = await fetch('/api/wifi' + (rescan ? '?rescan=1' : ''));
+        if (!r.ok) return;
+        const d = await r.json();
+        const st = document.getElementById('wifiStatusTxt');
+        const sel = document.getElementById('wifiSelect');
+        if (!d.available) {
+          if (st) st.textContent = d.error || 'nmcli indisponível';
+          if (sel) sel.innerHTML = '<option value="">NetworkManager não disponível</option>';
+          return;
+        }
+        if (st) st.textContent = d.active_ssid ? `Conectado em: ${d.active_ssid}` : 'Nenhuma rede Wi-Fi conectada';
+        const nets = d.networks || [];
+        if (sel) {
+          sel.innerHTML = nets.map(n =>
+            `<option value="${esc(n.ssid)}" ${n.active ? 'selected' : ''}>${esc(n.ssid)} (${n.signal}%${n.security ? ' · ' + esc(n.security) : ' · aberta'})</option>`
+          ).join('') || '<option value="">Nenhuma rede encontrada</option>';
+        }
+        if (rescan) toast(`${nets.length} rede(s) Wi-Fi encontrada(s).`);
+      } catch (e) { console.error(e); }
+    }
+
+    async function connectWifi() {
+      const ssid = document.getElementById('wifiSelect').value;
+      const password = document.getElementById('wifiPass').value;
+      if (!ssid) return toast('Selecione uma rede Wi-Fi.', 'warn');
+      const r = await fetch('/api/wifi/connect', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ssid, password })
+      });
+      const d = await r.json();
+      if (!r.ok) return toast(d.error || 'Falha ao conectar no Wi-Fi', 'err');
+      document.getElementById('wifiPass').value = '';
+      toast(d.message || `Conectado em "${ssid}"!`);
+      loadWifi(false);
     }
 
     async function loadGpuIcds() {
@@ -3394,6 +3450,53 @@ def get_boot_mode() -> str:
     return "cli" if AUTO_CLI_FLAG.exists() else "bash"
 
 
+def get_wifi_info(rescan: bool = False) -> dict[str, Any]:
+    nmcli = shutil.which("nmcli", path=ENV["PATH"])
+    if not nmcli:
+        return {"available": False, "error": "Instale network-manager (nmcli)", "active_ssid": "", "networks": []}
+    if rescan:
+        run_quick([nmcli, "dev", "wifi", "rescan"], timeout=10)
+    raw = run_quick([nmcli, "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list"], timeout=10)
+    best: dict[str, dict[str, Any]] = {}
+    active_ssid = ""
+    for line in raw.splitlines():
+        parts = line.split(":")
+        if len(parts) < 4:
+            continue
+        is_active = parts[0].strip().lower() == "yes"
+        ssid = parts[1].strip()
+        if not ssid:
+            continue
+        try:
+            sig = int(parts[2].strip())
+        except ValueError:
+            sig = 0
+        sec = ":".join(parts[3:]).strip()
+        if sec == "--":
+            sec = ""
+        if is_active:
+            active_ssid = ssid
+        prev = best.get(ssid)
+        if not prev or is_active or (not prev["active"] and sig > prev["signal"]):
+            best[ssid] = {"ssid": ssid, "signal": sig, "security": sec, "active": is_active}
+    nets = sorted(best.values(), key=lambda x: (not x["active"], -x["signal"]))
+    return {"available": True, "active_ssid": active_ssid, "networks": nets[:30]}
+
+
+def connect_wifi_network(ssid: str, password: str) -> tuple[bool, str]:
+    nmcli = shutil.which("nmcli", path=ENV["PATH"])
+    if not nmcli:
+        return False, "nmcli não encontrado (network-manager)"
+    cmd = [nmcli, "dev", "wifi", "connect", ssid]
+    if password:
+        cmd += ["password", password]
+    res = subprocess.run(cmd, env=ENV, capture_output=True, text=True, timeout=25, check=False)
+    out = (res.stdout + res.stderr).strip()
+    if res.returncode != 0:
+        return False, out or "Falha ao conectar no Wi-Fi"
+    return True, f"Conectado em '{ssid}'!"
+
+
 def load_eq_state() -> dict[str, Any]:
     if EQ_STATE_FILE.exists():
         try:
@@ -4012,6 +4115,12 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.wfile.write(raw)
             return
 
+        if path == "/api/wifi":
+            qs = parse_qs(parsed.query)
+            rescan = qs.get("rescan", ["0"])[0] == "1"
+            self.send_json(get_wifi_info(rescan=rescan))
+            return
+
         if path == "/api/audio":
             self.send_json(get_audio_info())
             return
@@ -4387,6 +4496,19 @@ class PanelHandler(BaseHTTPRequestHandler):
             elif AUTO_CLI_FLAG.exists():
                 AUTO_CLI_FLAG.unlink()
             self.send_json({"ok": True, "auto_cli": enabled})
+            return
+
+        if path == "/api/wifi/connect":
+            ssid = str(body.get("ssid", "")).strip()
+            password = str(body.get("password", ""))
+            if not ssid:
+                self.send_json({"error": "Informe a rede Wi-Fi"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            ok, msg = connect_wifi_network(ssid, password)
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json({"ok": True, "message": msg})
             return
 
         if path == "/api/boot-mode":
