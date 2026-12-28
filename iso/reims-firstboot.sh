@@ -46,11 +46,16 @@ chmod 0440 "${SUDOERS_TMP}"
 
 su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./install.sh"
 su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./scripts/enable-autostart.sh --cli-on" || true
+# Configura o primeiro boot normal para abrir direto o Painel Visual (fullscreen)
+su - "${TARGET_USER}" -c "mkdir -p ~/.config/reims-book && echo panel > ~/.config/reims-book/boot-mode" || true
 
 touch "${MARKER}"
 systemctl disable reims-firstboot.service >/dev/null 2>&1 || true
 
-echo "=== [ReimsBox First Boot] Concluido com sucesso! ==="
-echo "Recomenda-se trocar a senha padrao com: passwd"
-echo "Reinicie com: sudo reboot"
-echo "Depois, use 'reimsbox' no terminal ou acesse http://<IP>:8088"
+echo ""
+echo "================================================================"
+echo " [ReimsBox First Boot] Concluido com sucesso!"
+echo "================================================================"
+echo " No proximo boot, o Painel Visual (reimsbox-panel) abre direto."
+echo " Recomenda-se trocar a senha padrao com: passwd"
+echo " Reinicie com: sudo reboot"

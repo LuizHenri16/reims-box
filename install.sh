@@ -281,6 +281,10 @@ if [[ -x "${PROJECT_DIR}/scripts/install-grub-theme.sh" && -d /boot/grub ]]; the
   "${PROJECT_DIR}/scripts/install-grub-theme.sh" || echo "AVISO: nao foi possivel aplicar o tema GRUB."
 fi
 
+if [[ -x "${PROJECT_DIR}/scripts/install-plymouth-theme.sh" ]]; then
+  "${PROJECT_DIR}/scripts/install-plymouth-theme.sh" || echo "AVISO: nao foi possivel aplicar o splash Plymouth."
+fi
+
 if [[ -x "${PROJECT_DIR}/scripts/enable-laptop-controls.sh" ]]; then
   "${PROJECT_DIR}/scripts/enable-laptop-controls.sh" || echo "AVISO: nao foi possivel configurar controles termicos/bateria."
 fi
