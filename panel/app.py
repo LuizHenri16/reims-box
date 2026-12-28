@@ -43,9 +43,11 @@ AUTOSTART_VM_FILE = CFG_DIR / "autostart-vm"
 AUTO_CLI_FLAG = CFG_DIR / "auto-cli"
 EQ_STATE_FILE = CFG_DIR / "audio-eq.json"
 EQ_CUSTOM_PRESETS_FILE = CFG_DIR / "audio-eq-presets.json"
+MIC_STATE_FILE = CFG_DIR / "audio-mic.json"
 AUTH_FILE = CFG_DIR / "panel-auth.json"
 VK_ICD_FILE = CFG_DIR / "vulkan-icd"
 PIPEWIRE_EQ_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "99-reimsbox-eq.conf"
+PIPEWIRE_MIC_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "98-reimsbox-mic.conf"
 PIPEWIRE_LATENCY_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "10-reimsbox-lowlatency.conf"
 HIST_LOCK = threading.Lock()
 METRICS_HISTORY: dict[str, list[int]] = {"cpu": [], "ram": [], "temp": []}
@@ -1476,6 +1478,78 @@ HTML_PAGE = r"""<!doctype html>
               <div>Ao aplicar o EQ, o PipeWire reinicia rapidamente (~1s). O preset <strong>Notebook</strong> ajuda bastante em alto-falantes finos.</div>
             </div>
           </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Entrada de Áudio (Microfone)</h2>
+                <p class="card-sub">Volume, supressão de ruído nativa (WebRTC / RNNoise) e plugins</p>
+              </div>
+              <div class="toggle-wrap" id="micFxToggle" onclick="toggleMicFxUi()">
+                <span>Filtro</span>
+                <span class="switch"></span>
+              </div>
+            </div>
+
+            <div class="slider-box" style="margin-bottom:14px">
+              <div class="slider-head">
+                <span>Volume do microfone</span>
+                <strong id="micVolVal">-</strong>
+              </div>
+              <input id="micVolRange" type="range" min="0" max="150" value="100" oninput="micVolVal.textContent=this.value+'%'" onchange="setMicVolume()">
+              <div class="btn-row" style="margin-top:10px">
+                <button class="btn sm" id="micMuteBtn" onclick="toggleMicMute()">Mudo / Ativar</button>
+                <span class="status-pill" id="micStatusPill"><span class="dot"></span><span id="micStatusTxt">Verificando...</span></span>
+              </div>
+            </div>
+
+            <div style="margin-bottom:14px">
+              <label class="field-lbl" for="sourceSelect">Microfone padrão (entrada)</label>
+              <div class="btn-row">
+                <select id="sourceSelect" style="flex:1"></select>
+                <button class="btn primary sm" onclick="applySource()">Usar</button>
+              </div>
+            </div>
+
+            <div style="margin-bottom:12px">
+              <label class="field-lbl" for="micEngineSelect">Motor de melhoria de voz</label>
+              <select id="micEngineSelect" style="width:100%" onchange="onMicEngineChange()">
+                <option value="webrtc">WebRTC nativo do PipeWire (zero downloads)</option>
+                <option value="rnnoise">RNNoise LADSPA (IA local, se instalado)</option>
+              </select>
+            </div>
+
+            <div id="micWebrtcOpts" class="btn-row" style="margin-bottom:12px;gap:14px;flex-wrap:wrap">
+              <label style="display:flex;align-items:center;gap:6px;font-size:.86rem;cursor:pointer">
+                <input type="checkbox" id="micNoiseChk" checked> Supressão de ruído
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:.86rem;cursor:pointer">
+                <input type="checkbox" id="micAecChk"> Cancelamento de eco (AEC)
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:.86rem;cursor:pointer">
+                <input type="checkbox" id="micAgcChk"> Ganho automático (AGC)
+              </label>
+            </div>
+
+            <div id="micLadspaBox" style="display:none;margin-bottom:12px">
+              <label class="field-lbl" for="micLadspaSelect">Plugin LADSPA detectado (RNNoise)</label>
+              <select id="micLadspaSelect" style="width:100%"></select>
+            </div>
+
+            <button class="btn primary" style="width:100%" onclick="withLoading(this, saveMicFx)">Aplicar no Microfone</button>
+
+            <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+              <div class="slider-head" style="margin-bottom:8px">
+                <span style="font-weight:600;font-size:.88rem">Plugins de Áudio detectados</span>
+                <span class="badge" id="pluginTotalBadge">0</span>
+              </div>
+              <div id="pluginSummary" style="font-size:.82rem;color:var(--muted);line-height:1.5">Verificando pastas de plugins...</div>
+              <div class="callout" style="margin-top:10px">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div>O filtro <strong>WebRTC</strong> já vem embutido no PipeWire (recomendado). Para <strong>RNNoise</strong>, instale <code>librnnoise_ladspa.so</code> em <code>/usr/lib/ladspa</code>. Plugins <strong>VST / VST3</strong> com interface gráfica exigem um host como <strong>Carla</strong> ou <strong>EasyEffects</strong> roteado para o PipeWire.</div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -2046,9 +2120,23 @@ HTML_PAGE = r"""<!doctype html>
       document.getElementById('eqToggle').classList.toggle('on', eqEnabled);
     }
 
+    let micFxEnabled = false;
+    let micMuted = false;
+
     function toggleEqUi() {
       eqEnabled = !eqEnabled;
       document.getElementById('eqToggle').classList.toggle('on', eqEnabled);
+    }
+
+    function toggleMicFxUi() {
+      micFxEnabled = !micFxEnabled;
+      document.getElementById('micFxToggle').classList.toggle('on', micFxEnabled);
+    }
+
+    function onMicEngineChange() {
+      const eng = document.getElementById('micEngineSelect').value;
+      document.getElementById('micWebrtcOpts').style.display = eng === 'webrtc' ? 'flex' : 'none';
+      document.getElementById('micLadspaBox').style.display = eng === 'rnnoise' ? 'block' : 'none';
     }
 
     async function loadAudio() {
@@ -2077,6 +2165,56 @@ HTML_PAGE = r"""<!doctype html>
           `<option value="${esc(p.card)}||${esc(p.name)}" ${p.active ? 'selected' : ''}>${esc(p.label)}</option>`
         ).join('') || '<option value="">Nenhum perfil</option>';
 
+        const micPill = document.getElementById('micStatusPill');
+        const micTxt = document.getElementById('micStatusTxt');
+        if (!d.available) {
+          micPill.className = 'status-pill err';
+          micTxt.textContent = 'Indisponível';
+        } else if (!(d.sources || []).length) {
+          micPill.className = 'status-pill warn';
+          micTxt.textContent = 'Sem microfone';
+        } else {
+          micMuted = Boolean(d.mic_muted);
+          micPill.className = micMuted ? 'status-pill warn' : 'status-pill ok';
+          micTxt.textContent = micMuted ? 'Mutado' : 'Ativo';
+          document.getElementById('micVolRange').value = d.mic_volume ?? 100;
+          document.getElementById('micVolVal').textContent = (d.mic_volume ?? 100) + '%';
+        }
+        const srcSel = document.getElementById('sourceSelect');
+        srcSel.innerHTML = (d.sources || []).map(s =>
+          `<option value="${esc(s.name)}" ${s.default ? 'selected' : ''}>${esc(s.label)}</option>`
+        ).join('') || '<option value="">Nenhum microfone</option>';
+
+        const plugins = d.plugins || { ladspa: [], lv2: [], vst: [], vst3: [], rnnoise_path: '' };
+        const ladspaSel = document.getElementById('micLadspaSelect');
+        const ladspaList = plugins.ladspa || [];
+        ladspaSel.innerHTML = ladspaList.map(p =>
+          `<option value="${esc(p.path)}">${esc(p.name)}</option>`
+        ).join('') || '<option value="">Nenhum plugin LADSPA encontrado</option>';
+
+        if (d.mic) {
+          micFxEnabled = Boolean(d.mic.enabled);
+          document.getElementById('micFxToggle').classList.toggle('on', micFxEnabled);
+          document.getElementById('micEngineSelect').value = d.mic.engine || 'webrtc';
+          document.getElementById('micNoiseChk').checked = d.mic.noise !== false;
+          document.getElementById('micAecChk').checked = Boolean(d.mic.aec);
+          document.getElementById('micAgcChk').checked = Boolean(d.mic.agc);
+          if (d.mic.ladspa_path) ladspaSel.value = d.mic.ladspa_path;
+          else if (plugins.rnnoise_path) ladspaSel.value = plugins.rnnoise_path;
+          onMicEngineChange();
+        }
+
+        const totalPlugins = (plugins.ladspa || []).length + (plugins.lv2 || []).length + (plugins.vst || []).length + (plugins.vst3 || []).length;
+        document.getElementById('pluginTotalBadge').textContent = String(totalPlugins);
+        const parts = [];
+        if ((plugins.ladspa || []).length) parts.push(`<strong>LADSPA (${plugins.ladspa.length}):</strong> ${plugins.ladspa.slice(0, 6).map(x => esc(x.name)).join(', ')}${plugins.ladspa.length > 6 ? ' ...' : ''}`);
+        if ((plugins.lv2 || []).length) parts.push(`<strong>LV2 (${plugins.lv2.length}):</strong> ${plugins.lv2.slice(0, 6).map(x => esc(x.name)).join(', ')}${plugins.lv2.length > 6 ? ' ...' : ''}`);
+        if ((plugins.vst || []).length) parts.push(`<strong>VST (${plugins.vst.length}):</strong> ${plugins.vst.slice(0, 6).map(x => esc(x.name)).join(', ')}${plugins.vst.length > 6 ? ' ...' : ''}`);
+        if ((plugins.vst3 || []).length) parts.push(`<strong>VST3 (${plugins.vst3.length}):</strong> ${plugins.vst3.slice(0, 6).map(x => esc(x.name)).join(', ')}${plugins.vst3.length > 6 ? ' ...' : ''}`);
+        document.getElementById('pluginSummary').innerHTML = parts.length
+          ? parts.join('<br>')
+          : 'Nenhum plugin LADSPA, LV2, VST ou VST3 encontrado nas pastas padrão (<code>/usr/lib/ladspa</code>, <code>~/.lv2</code>, <code>~/.vst</code>, <code>~/.vst3</code>).';
+
         if (d.eq) {
           eqEnabled = Boolean(d.eq.enabled);
           document.getElementById('eqToggle').classList.toggle('on', eqEnabled);
@@ -2094,6 +2232,55 @@ HTML_PAGE = r"""<!doctype html>
       } catch (e) {
         console.error(e);
       }
+    }
+
+    async function setMicVolume() {
+      const volume = parseInt(document.getElementById('micVolRange').value, 10) || 0;
+      await fetch('/api/audio/mic/volume', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ volume })
+      });
+      loadAudio();
+    }
+
+    async function toggleMicMute() {
+      await fetch('/api/audio/mic/volume', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toggle_mute: true })
+      });
+      loadAudio();
+    }
+
+    async function applySource() {
+      const source = document.getElementById('sourceSelect').value;
+      if (!source) return;
+      const r = await fetch('/api/audio/source', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source })
+      });
+      const d = await r.json();
+      if (!r.ok) toast(d.error || 'Falha ao trocar microfone', 'err');
+      else toast('Microfone padrão alterado.');
+      loadAudio();
+    }
+
+    async function saveMicFx() {
+      const payload = {
+        enabled: micFxEnabled,
+        engine: document.getElementById('micEngineSelect').value,
+        noise: document.getElementById('micNoiseChk').checked,
+        aec: document.getElementById('micAecChk').checked,
+        agc: document.getElementById('micAgcChk').checked,
+        ladspa_path: document.getElementById('micLadspaSelect').value,
+      };
+      const r = await fetch('/api/audio/mic/fx', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const d = await r.json();
+      if (!r.ok) return toast(d.error || 'Falha ao aplicar filtro de microfone', 'err');
+      toast(d.message || 'Filtro de microfone aplicado!');
+      setTimeout(loadAudio, 1200);
     }
 
     async function setVolume() {
@@ -3174,6 +3361,193 @@ def write_pipewire_eq(enabled: bool, gains: list[int]) -> tuple[bool, str]:
     return True, "Equalização aplicada e PipeWire reiniciado!"
 
 
+def scan_audio_plugins() -> dict[str, Any]:
+    results: dict[str, Any] = {"ladspa": [], "lv2": [], "vst": [], "vst3": [], "rnnoise_path": ""}
+    seen: set[str] = set()
+
+    def _scan(key: str, dirs: list[Path], suffix: str, want_dir: bool) -> None:
+        for d in dirs:
+            if not d.exists() or not d.is_dir():
+                continue
+            try:
+                for entry in sorted(d.iterdir()):
+                    if want_dir and not entry.is_dir():
+                        continue
+                    if not want_dir and not entry.is_file():
+                        continue
+                    if not entry.name.lower().endswith(suffix):
+                        continue
+                    rp = str(entry.resolve())
+                    if rp in seen:
+                        continue
+                    seen.add(rp)
+                    item = {"name": entry.name, "path": str(entry)}
+                    results[key].append(item)
+                    if key == "ladspa" and "rnnoise" in entry.name.lower() and not results["rnnoise_path"]:
+                        results["rnnoise_path"] = str(entry)
+            except OSError:
+                continue
+
+    _scan("ladspa", [Path("/usr/lib/ladspa"), Path("/usr/lib/x86_64-linux-gnu/ladspa"), Path("/usr/local/lib/ladspa"), HOME / ".ladspa"], ".so", False)
+    _scan("lv2", [Path("/usr/lib/lv2"), Path("/usr/local/lib/lv2"), HOME / ".lv2"], ".lv2", True)
+    _scan("vst", [Path("/usr/lib/vst"), Path("/usr/local/lib/vst"), HOME / ".vst"], ".so", False)
+    _scan("vst3", [Path("/usr/lib/vst3"), Path("/usr/local/lib/vst3"), HOME / ".vst3"], ".vst3", True)
+    return results
+
+
+def load_mic_state() -> dict[str, Any]:
+    default = {
+        "enabled": False,
+        "engine": "webrtc",
+        "noise": True,
+        "aec": False,
+        "agc": False,
+        "ladspa_path": "",
+    }
+    if MIC_STATE_FILE.exists():
+        try:
+            data = json.loads(MIC_STATE_FILE.read_text(encoding="utf-8"))
+            eng = str(data.get("engine", "webrtc"))
+            if eng not in ("webrtc", "rnnoise"):
+                eng = "webrtc"
+            return {
+                "enabled": bool(data.get("enabled", False)),
+                "engine": eng,
+                "noise": bool(data.get("noise", True)),
+                "aec": bool(data.get("aec", False)),
+                "agc": bool(data.get("agc", False)),
+                "ladspa_path": str(data.get("ladspa_path", "")),
+            }
+        except Exception:
+            pass
+    return default
+
+
+def write_pipewire_mic_config(
+    enabled: bool,
+    engine: str,
+    noise: bool,
+    aec: bool,
+    agc: bool,
+    ladspa_path: str,
+) -> tuple[bool, str]:
+    eng = engine if engine in ("webrtc", "rnnoise") else "webrtc"
+    if enabled and eng == "rnnoise":
+        lp = Path(ladspa_path) if ladspa_path else Path("")
+        if not ladspa_path or not lp.exists() or not lp.is_file():
+            return False, "Plugin LADSPA (RNNoise) não encontrado. Instale librnnoise_ladspa.so ou use WebRTC nativo."
+    if enabled and eng == "webrtc" and not (noise or aec or agc):
+        return False, "Ative pelo menos uma opção (ruído, eco ou AGC) ou desligue o filtro."
+
+    CFG_DIR.mkdir(parents=True, exist_ok=True)
+    MIC_STATE_FILE.write_text(
+        json.dumps(
+            {
+                "enabled": enabled,
+                "engine": eng,
+                "noise": noise,
+                "aec": aec,
+                "agc": agc,
+                "ladspa_path": ladspa_path,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    PIPEWIRE_MIC_CONF.parent.mkdir(parents=True, exist_ok=True)
+
+    target_source = ""
+    if not enabled:
+        if PIPEWIRE_MIC_CONF.exists():
+            PIPEWIRE_MIC_CONF.unlink()
+    elif eng == "rnnoise":
+        safe_path = ladspa_path.replace("\\", "\\\\").replace('"', '\\"')
+        conf = f"""context.modules = [
+  {{
+    name = libpipewire-module-filter-chain
+    args = {{
+      node.description = "ReimsBox Mic (RNNoise)"
+      media.name = "ReimsBox Mic (RNNoise)"
+      filter.graph = {{
+        nodes = [
+          {{
+            type = ladspa
+            name = rnnoise
+            plugin = "{safe_path}"
+            label = noise_suppressor_mono
+            control = {{
+              "VAD Threshold (%)" = 50.0
+              "VAD Grace Period (ms)" = 200
+              "Retroactive VAD Grace (ms)" = 0
+            }}
+          }}
+        ]
+      }}
+      audio.position = [ MONO ]
+      audio.rate = 48000
+      capture.props = {{
+        node.name = "effect_input.reimsbox_mic"
+        node.passive = true
+      }}
+      playback.props = {{
+        node.name = "effect_output.reimsbox_mic"
+        media.class = Audio/Source
+      }}
+    }}
+  }}
+]
+"""
+        PIPEWIRE_MIC_CONF.write_text(conf, encoding="utf-8")
+        target_source = "effect_output.reimsbox_mic"
+    else:
+        b = lambda v: "true" if v else "false"
+        conf = f"""context.modules = [
+  {{
+    name = libpipewire-module-echo-cancel
+    args = {{
+      library.name = aec/libspa-aec-webrtc
+      node.latency = 1024/48000
+      monitor.mode = {b(aec)}
+      aec.args = {{
+        webrtc.noise_suppression = {b(noise)}
+        webrtc.echo_cancellation = {b(aec)}
+        webrtc.gain_control = {b(agc)}
+        webrtc.voice_detection = {b(noise)}
+      }}
+      source.props = {{
+        node.name = "reimsbox_mic_clean"
+        node.description = "ReimsBox Mic (Sem Ruído)"
+      }}
+      sink.props = {{
+        node.name = "reimsbox_aec_sink"
+        node.description = "ReimsBox AEC Monitor"
+      }}
+    }}
+  }}
+]
+"""
+        PIPEWIRE_MIC_CONF.write_text(conf, encoding="utf-8")
+        target_source = "reimsbox_mic_clean"
+
+    res = subprocess.run(
+        ["systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"],
+        env=ENV,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if res.returncode != 0:
+        return False, f"Config salva, mas falhou ao reiniciar PipeWire: {(res.stderr or res.stdout).strip()}"
+    if target_source:
+        pactl = shutil.which("pactl", path=ENV["PATH"])
+        if pactl:
+            time.sleep(0.8)
+            run_quick([pactl, "set-default-source", target_source], timeout=4)
+        return True, f"Filtro de microfone ({eng.upper()}) aplicado e definido como padrão!"
+    return True, "Filtro de microfone desativado e PipeWire reiniciado."
+
+
 def get_audio_info() -> dict[str, Any]:
     pactl = shutil.which("pactl", path=ENV["PATH"])
     if not pactl:
@@ -3181,10 +3555,15 @@ def get_audio_info() -> dict[str, Any]:
             "available": False,
             "error": "Instale pulseaudio-utils",
             "sinks": [],
+            "sources": [],
             "profiles": [],
             "volume": 100,
             "muted": False,
+            "mic_volume": 100,
+            "mic_muted": False,
             "eq": load_eq_state(),
+            "mic": load_mic_state(),
+            "plugins": scan_audio_plugins(),
         }
 
     default_sink = run_quick([pactl, "get-default-sink"], timeout=4).strip()
@@ -3193,6 +3572,13 @@ def get_audio_info() -> dict[str, Any]:
     volume = int(vol_m.group(1)) if vol_m else 100
     mute_out = run_quick([pactl, "get-sink-mute", "@DEFAULT_SINK@"], timeout=4).lower()
     muted = "yes" in mute_out
+
+    default_source = run_quick([pactl, "get-default-source"], timeout=4).strip()
+    mvol_out = run_quick([pactl, "get-source-volume", "@DEFAULT_SOURCE@"], timeout=4)
+    mvol_m = re.search(r"(\d+)%", mvol_out)
+    mic_volume = int(mvol_m.group(1)) if mvol_m else 100
+    mmute_out = run_quick([pactl, "get-source-mute", "@DEFAULT_SOURCE@"], timeout=4).lower()
+    mic_muted = "yes" in mmute_out
 
     sinks: list[dict[str, Any]] = []
     sinks_raw = run_quick([pactl, "list", "sinks"], timeout=5)
@@ -3210,6 +3596,23 @@ def get_audio_info() -> dict[str, Any]:
             cur_desc = st.split(":", 1)[1].strip()
     if cur_name:
         sinks.append({"name": cur_name, "label": cur_desc or cur_name, "default": cur_name == default_sink})
+
+    sources: list[dict[str, Any]] = []
+    sources_raw = run_quick([pactl, "list", "sources"], timeout=5)
+    cur_name = ""
+    cur_desc = ""
+    for line in sources_raw.splitlines():
+        st = line.strip()
+        if st.startswith("Source #"):
+            if cur_name and not cur_name.endswith(".monitor"):
+                sources.append({"name": cur_name, "label": cur_desc or cur_name, "default": cur_name == default_source})
+            cur_name, cur_desc = "", ""
+        elif st.startswith("Name:"):
+            cur_name = st.split(":", 1)[1].strip()
+        elif st.startswith("Description:"):
+            cur_desc = st.split(":", 1)[1].strip()
+    if cur_name and not cur_name.endswith(".monitor"):
+        sources.append({"name": cur_name, "label": cur_desc or cur_name, "default": cur_name == default_source})
 
     profiles: list[dict[str, Any]] = []
     cards_raw = run_quick([pactl, "list", "cards"], timeout=5)
@@ -3251,9 +3654,14 @@ def get_audio_info() -> dict[str, Any]:
         "available": True,
         "volume": volume,
         "muted": muted,
+        "mic_volume": mic_volume,
+        "mic_muted": mic_muted,
         "sinks": sinks,
+        "sources": sources,
         "profiles": profiles,
         "eq": load_eq_state(),
+        "mic": load_mic_state(),
+        "plugins": scan_audio_plugins(),
         "custom_presets": load_custom_presets(),
         "quantum": get_quantum(),
     }
@@ -3819,6 +4227,47 @@ class PanelHandler(BaseHTTPRequestHandler):
             ok, msg = write_pipewire_eq(enabled, gains)
             if not ok:
                 self.send_json({"error": msg}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.send_json({"ok": True, "message": msg})
+            return
+
+        if path == "/api/audio/mic/volume":
+            pactl = shutil.which("pactl", path=ENV["PATH"])
+            if not pactl:
+                self.send_json({"error": "pactl não instalado (pulseaudio-utils)"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if body.get("toggle_mute"):
+                run_quick([pactl, "set-source-mute", "@DEFAULT_SOURCE@", "toggle"], timeout=4)
+            else:
+                try:
+                    vol = max(0, min(150, int(body.get("volume", 100))))
+                except (TypeError, ValueError):
+                    self.send_json({"error": "Volume inválido"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                run_quick([pactl, "set-source-volume", "@DEFAULT_SOURCE@", f"{vol}%"], timeout=4)
+            self.send_json({"ok": True})
+            return
+
+        if path == "/api/audio/source":
+            pactl = shutil.which("pactl", path=ENV["PATH"])
+            source = str(body.get("source", "")).strip()
+            if not pactl or not source:
+                self.send_json({"error": "Microfone inválido"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            run_quick([pactl, "set-default-source", source], timeout=4)
+            self.send_json({"ok": True})
+            return
+
+        if path == "/api/audio/mic/fx":
+            enabled = bool(body.get("enabled", False))
+            engine = str(body.get("engine", "webrtc")).strip()
+            noise = bool(body.get("noise", True))
+            aec = bool(body.get("aec", False))
+            agc = bool(body.get("agc", False))
+            ladspa_path = str(body.get("ladspa_path", "")).strip()
+            ok, msg = write_pipewire_mic_config(enabled, engine, noise, aec, agc, ladspa_path)
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
                 return
             self.send_json({"ok": True, "message": msg})
             return
