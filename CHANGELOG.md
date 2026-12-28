@@ -1,20 +1,34 @@
 # Changelog — ReimsBox
 
 ## [Unreleased]
+
+## v1.1.0 — 2026-12-28
+Grande evolução de usabilidade, kiosk visual fullscreen, áudio/microfone, Wi-Fi e organização do projeto.
+
 ### Adicionado
-- **Proteção contra OOM (`zram` + limite do `journald`):** `install.sh` instala `systemd-zram-generator` e `scripts/apply-host-tuning.sh` configura `zram` (`zstd`, `min(ram / 2, 4096)`, prioridade `100`), limita o `systemd-journald` (`RuntimeMaxUse=16M`, `SystemMaxUse=64M`) e ajusta `vm.vfs_cache_pressure = 100` para hosts com RAM justa (ex.: 16 GB).
-- **CI (GitHub Actions):** workflow `.github/workflows/ci.yml` validando sintaxe Bash, `py_compile`, quebras LF e SVGs.
-- **Atualizador `scripts/update.sh` e `reimsbox update`:** atualiza scripts/painel via `git pull`, valida `py_compile`, reinicia `reims-panel` e suporta `--reims`.
-- **Painel PWA + alerta de disco:** `/manifest.json`, `/icon.svg` e aviso visual quando o disco livre cai abaixo de 20 GB.
-- **Latência de áudio configurável (`quantum`):** seletor `128 / 256 / 512 / 1024` na aba **Áudio** (`10-reimsbox-lowlatency.conf`).
-- **Mini-gráficos (*sparklines* SVG):** histórico em memória de CPU, RAM e temperatura na *Visão Geral*.
-- **USB & backups:** botão **USB** (`reims-ctl usb` / `lsusb`) nos logs, download de `vm.toml` e backup JSON dos presets do EQ.
-- **Assistente de primeiro uso na CLI (`reimsbox`):** quando não há nenhuma VM criada, guia a criação da primeira VM e opcionalmente ativa o autoboot.
-- **Bateria & Térmico no painel web** (`panel/app.py`):
-  - Chip `Bateria` no topo e card `Bateria & Térmico` (exibidos automaticamente apenas em notebooks com `BAT*`).
-  - Porcentagem, status, saúde (%) e **limite de carga (`80%` / `85%` / `100%`)** via `charge_control_end_threshold`.
-  - **Perfil térmico (`platform_profile`)**: `Silencioso` (`quiet`), `Balanceado` (`balanced`) e `Performance` (`performance`) + leitura de RPM quando exposto.
-- **Helper `scripts/enable-laptop-controls.sh`** (integrado automaticamente ao `install.sh`): carrega `samsung_galaxybook` e libera permissões seguras (grupo `video`) para `charge_control_end_threshold` e `platform_profile`.
+- **Painel Visual em Tela Cheia (WebKitGTK Kiosk):**
+  - `scripts/panel-kiosk.py` + `scripts/launch-panel.sh` + atalho global `reimsbox-panel` e opção **`G`** na CLI `reimsbox`.
+  - **Handoff Kiosk → macOS:** clicar em **Iniciar** no modo kiosk fecha o painel e abre a VM em tela cheia (`reimsbox://launch-vm/<nome>`), com contagem de 5s para desligar o Debian ao encerrar o macOS.
+  - Botão **Terminal** (`reimsbox://exit`) e seletor **Ao cancelar o autoboot** (`Painel Visual` / `CLI` / `Bash`) na aba **Sistema**.
+- **Rede & Wi-Fi direto no painel (`nmcli`):**
+  - Card **Rede & Wi-Fi** na aba **Sistema** com busca (`--rescan yes` + fallback), locale `LC_ALL=C`, diagnóstico de interface `unmanaged` e fallback automático `wpa-psk` quando `key-mgmt` está ausente.
+  - **`scripts/enable-wifi-nm.sh`** (integrado ao `install.sh`): adiciona usuário ao grupo `netdev`, cria regra **PolicyKit** (`/etc/polkit-1/rules.d/50-reimsbox-networkmanager.rules`), encerra `wpa_supplicant` antigo do `ifupdown` e migra `wl*` do `/etc/network/interfaces` para o NetworkManager.
+- **Entrada de Áudio (Microfone) & Plugins:**
+  - Volume (`0–150%`), mudo e seletor de microfone padrão (filtrando `.monitor`) na aba **Áudio**.
+  - **Supressão de ruído nativa (WebRTC / PipeWire)** com AEC e AGC (`98-reimsbox-mic.conf`, latência `480/48000` = 10 ms) + suporte automático a **RNNoise LADSPA** quando instalado e detecção de plugins `LADSPA`, `LV2`, `VST` e `VST3`.
+- **Card guiado de primeiro uso:** passo a passo na aba **Início** (`1. Wi-Fi → 2. Criar VM → 3. Configurar Boot`) quando não há VMs.
+- **Prioridade da VM:** `ionice -c 2 -n 0` e `renice -n -5` no processo da VM em `scripts/run-vm-session.sh`.
+- **Proteção contra OOM (`zram` + limite do `journald`):** `install.sh` instala `systemd-zram-generator` e `scripts/apply-host-tuning.sh` configura `zram` (`zstd`, `min(ram / 2, 4096)`, prioridade `100`), limita o `systemd-journald` (`RuntimeMaxUse=16M`, `SystemMaxUse=64M`) e ajusta `vm.vfs_cache_pressure = 100`.
+- **Bateria & Térmico no painel web** + `scripts/enable-laptop-controls.sh` (`charge_control_end_threshold` `80/85/100%`, `platform_profile` `quiet/balanced/performance`).
+- **Atualizador `scripts/update.sh` e `reimsbox update`**, com auto-update pelo painel, detecção de commits pendentes, PWA (`/manifest.json`, `/icon.svg`), alerta de disco (`< 20 GB`), sparklines SVG, `quantum` configurável, chime de teste de som, toasts e modais bottom-sheet.
+- **CI (GitHub Actions):** `.github/workflows/ci.yml` validando sintaxe Bash, `py_compile`, quebras LF e SVGs.
+
+### Alterado / Corrigido
+- **Refatoração do painel:** HTML, CSS e JS separados de `panel/app.py` (4.738 → ~1.930 linhas) para `panel/static/{index.html,style.css,app.js}` com cache gzip em memória.
+- **UI/CSS do painel:** sidebar widescreen (`224px` em `≥ 1024px`) **fixa no scroll** (`position: fixed` + `overflow-x: clip`), contraste WCAG AA (`--muted: #9499a4`), grids balanceados em **Áudio** e **Sistema**, `.badge`, checkboxes estilizados, scrollbars finas e transições explícitas.
+- **Correção de delay no Equalizador (PipeWire):** `default.clock.max-quantum` travado no próprio `quantum` escolhido, `audio.rate = 48000` e `node.latency` fixado no `filter-chain` do EQ.
+- **Estabilidade `labwc` & boot:** `Alt+Tab`/`Alt+Space` passados direto ao macOS (`<action name="None" />`), `PyGIWarning` do `Gdk 3.0` zerado, proteção contra abrir kiosk via SSH e criação de `reimsbox-panel` no `update.sh`.
+- **CLI `reimsbox`:** redesenhada com logo ASCII `REIMSBOX`, KPIs, badges de saúde, menu em 2 colunas, assistente de primeiro uso e atalho `G` (Painel visual fullscreen).
 
 ## v1.0.0 — 2026-12-27
 Primeira versao estavel e generalizada do **ReimsBox** (desktops e notebooks x86-64, Intel / AMD / NVIDIA).
