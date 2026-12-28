@@ -256,6 +256,79 @@ async function connectWifi() {
   loadWifi(false);
 }
 
+async function runHostRepair() {
+  if (!(await askConfirm('Reaplicar tudo no host (sysctl, zram, áudio PipeWire, monitor, Wi-Fi/NetworkManager, GRUB e permissões)?', false, 'Reparar tudo'))) return;
+  const r = await fetch('/api/system/repair', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({})
+  });
+  const d = await r.json();
+  if (!r.ok) {
+    toast(d.error || 'Erro ao iniciar reparo', 'err');
+    return;
+  }
+  toast(d.message || 'Reparo iniciado!');
+  switchTab('logs');
+  refresh();
+}
+
+async function loadDisplay() {
+  const sel = document.getElementById('dispHzSelect');
+  const st = document.getElementById('dispStatusTxt');
+  const note = document.getElementById('dispNoteTxt');
+  if (!sel || !st) return;
+  try {
+    const r = await fetch('/api/display');
+    const d = await r.json();
+    const res = d.resolution || d.native_resolution || '1920x1080';
+    const curHz = d.current_hz ? `${d.current_hz} Hz` : (d.saved_hz ? `${d.saved_hz} Hz (salvo)` : 'padrão');
+    st.textContent = `${d.connector || 'Monitor'} · ${res} · ${curHz}`;
+    const rates = d.refresh_rates || [];
+    if (rates.length) {
+      const target = d.saved_hz || d.current_hz || rates[0];
+      sel.innerHTML = rates.map(hz => {
+        const selected = Math.abs(Number(hz) - Number(target)) < 0.5 ? 'selected' : '';
+        return `<option value="${hz}" data-res="${esc(res)}" ${selected}>${esc(res)} @ ${hz} Hz</option>`;
+      }).join('');
+      if (note) {
+        note.textContent = d.wayland_active
+          ? 'Sessão Wayland ativa — alterações são aplicadas imediatamente via wlr-randr.'
+          : 'A taxa escolhida será aplicada automaticamente ao abrir o painel ou a VM.';
+      }
+    } else {
+      sel.innerHTML = `<option value="" data-res="${esc(res)}">${esc(res)} (taxa automática)</option>`;
+      if (note) {
+        note.textContent = d.wlr_randr
+          ? 'Nenhuma lista de Hz exposta ainda (abra o painel/VM em Wayland para detectar todas as taxas do monitor).'
+          : 'Instale wlr-randr para listar e trocar taxas de atualização (Hz).';
+      }
+    }
+  } catch (e) {
+    st.textContent = 'Erro ao ler dados do monitor.';
+  }
+}
+
+async function saveDisplayHz() {
+  const sel = document.getElementById('dispHzSelect');
+  if (!sel) return;
+  const opt = sel.options[sel.selectedIndex];
+  const res = (opt && opt.dataset.res) || '1920x1080';
+  const hz = sel.value ? Number(sel.value) : null;
+  const r = await fetch('/api/display', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ resolution: res, refresh_hz: hz })
+  });
+  const d = await r.json();
+  if (!r.ok) {
+    toast(d.error || 'Erro ao aplicar taxa do monitor', 'err');
+    return;
+  }
+  toast(d.message || 'Taxa atualizada!');
+  loadDisplay();
+}
+
 async function loadGpuIcds() {
   const r = await fetch('/api/gpu-icd');
   if (r.status === 401) return;
@@ -290,6 +363,7 @@ async function doLogin() {
   toast('Bem-vindo ao ReimsBox!');
   refresh();
   loadGpuIcds();
+loadDisplay();
 }
 
 async function setPin() {
@@ -383,7 +457,7 @@ const EQ_PRESETS = {
 function renderSpark(id, vals, maxVal = 100) {
   const el = document.getElementById(id);
   if (!el || !vals || vals.length < 2) { if (el) el.setAttribute('points', ''); return; }
-  const w = 320, h = 50, pad = 3;
+  const w = 320, h = 68, pad = 4;
   const step = w / Math.max(1, vals.length - 1);
   const pts = vals.map((v, i) => {
     const clamped = Math.max(0, Math.min(maxVal, v));
@@ -931,8 +1005,9 @@ async function refresh() {
     const sLbl = document.getElementById('sideStatusLbl');
     if (sLbl) sLbl.textContent = d.reims_available ? 'reims-ctl pronto' : 'reims-ctl ausente';
 
+    const modelStr = d.host_model ? `${d.host_model} · ` : '';
     document.getElementById('heroHost').textContent = d.hostname;
-    document.getElementById('heroGpu').textContent = `${d.gpu_name || 'GPU N/D'} · ${d.cpu_count} threads`;
+    document.getElementById('heroGpu').textContent = `${modelStr}${d.gpu_name || 'GPU N/D'} · ${d.cpu_count} threads`;
     autostartEnabled = Boolean(d.autostart);
     autoCliEnabled = Boolean(d.auto_cli);
     document.getElementById('autostartToggle').classList.toggle('on', autostartEnabled);
@@ -958,6 +1033,19 @@ async function refresh() {
     // CPU arc gauge (based on 1-min load / cpu_count)
     const load1 = parseFloat(String(d.load_avg).split('/')[0]) || 0;
     const cpuPct = Math.min(100, Math.round((load1 / Math.max(1, d.cpu_count)) * 100));
+    const tcVal = document.getElementById('teleCpuVal');
+    if (tcVal) {
+      tcVal.textContent = `${cpuPct}%`;
+      document.getElementById('teleCpuSub').textContent = `${d.cpu_count} threads · load ${load1.toFixed(2)}`;
+      document.getElementById('teleRamVal').textContent = `${d.ram.pct}%`;
+      document.getElementById('teleRamSub').textContent = `${d.ram.used_gb}/${d.ram.total_gb} GB`;
+      document.getElementById('teleDiskVal').textContent = `${d.disk.pct}%`;
+      document.getElementById('teleDiskSub').textContent = `${d.disk.free_gb} GB livres`;
+      const tSum = (d.temps && d.temps.summary) ? d.temps.summary : 'N/D';
+      document.getElementById('teleTempVal').textContent = tSum;
+      const tSub = d.temps && d.temps.gpu_c != null ? `GPU ${d.temps.gpu_c}°C` : (d.temps && d.temps.cpu_c != null ? `CPU ${d.temps.cpu_c}°C` : 'Sensores');
+      document.getElementById('teleTempSub').textContent = tSub;
+    }
     document.getElementById('cpuArc').style.strokeDashoffset = String(235 - (235 * cpuPct / 100));
     const angle = -112 + (224 * cpuPct / 100);
     document.getElementById('cpuNeedle').setAttribute('transform', `rotate(${angle} 80 86)`);
@@ -1060,5 +1148,6 @@ async function runReimsUpdate(withReims = false) {
 
 refresh();
 loadGpuIcds();
+loadDisplay();
 checkUpdate(false);
 startTimer();

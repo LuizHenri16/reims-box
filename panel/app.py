@@ -47,6 +47,7 @@ EQ_CUSTOM_PRESETS_FILE = CFG_DIR / "audio-eq-presets.json"
 MIC_STATE_FILE = CFG_DIR / "audio-mic.json"
 AUTH_FILE = CFG_DIR / "panel-auth.json"
 VK_ICD_FILE = CFG_DIR / "vulkan-icd"
+DISPLAY_CFG_FILE = CFG_DIR / "display.json"
 PIPEWIRE_EQ_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "99-reimsbox-eq.conf"
 PIPEWIRE_MIC_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "98-reimsbox-mic.conf"
 PIPEWIRE_LATENCY_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "10-reimsbox-lowlatency.conf"
@@ -179,6 +180,196 @@ def get_load_avg() -> str:
 
 
 _GPU_CACHE: dict[str, str] = {"name": ""}
+
+
+def get_host_model() -> str:
+    dmi = Path("/sys/class/dmi/id")
+    bad = {"to be filled by o.e.m.", "default string", "system product name", "system manufacturer", "none", "unknown"}
+    parts: list[str] = []
+    for fname in ("sys_vendor", "product_name"):
+        p = dmi / fname
+        if not p.is_file():
+            continue
+        try:
+            val = p.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            continue
+        if val and val.lower() not in bad and val not in parts:
+            parts.append(val)
+    return " ".join(parts)
+
+
+def _find_connected_drm_connector() -> tuple[str, Path | None]:
+    drm = Path("/sys/class/drm")
+    if not drm.is_dir():
+        return "", None
+    edp: tuple[str, Path] | None = None
+    fallback: tuple[str, Path] | None = None
+    for status_file in sorted(drm.glob("card*-*/status")):
+        try:
+            st = status_file.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            continue
+        if st != "connected":
+            continue
+        conn_dir = status_file.parent
+        name = re.sub(r"^card\d+-", "", conn_dir.name)
+        if name.startswith("eDP-") and edp is None:
+            edp = (name, conn_dir)
+        elif fallback is None:
+            fallback = (name, conn_dir)
+    if edp:
+        return edp
+    if fallback:
+        return fallback
+    return "", None
+
+
+def _load_display_cfg() -> dict[str, Any]:
+    if not DISPLAY_CFG_FILE.is_file():
+        return {}
+    try:
+        data = json.loads(DISPLAY_CFG_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _detect_wayland_env() -> dict[str, str]:
+    env = ENV.copy()
+    if env.get("WAYLAND_DISPLAY"):
+        return env
+    if _RUN_DIR.is_dir():
+        for sock in sorted(_RUN_DIR.glob("wayland-*")):
+            if sock.name.endswith(".lock"):
+                continue
+            env["WAYLAND_DISPLAY"] = sock.name
+            break
+    return env
+
+
+def get_display_info() -> dict[str, Any]:
+    conn, conn_dir = _find_connected_drm_connector()
+    resolutions: list[str] = []
+    if conn_dir and (conn_dir / "modes").is_file():
+        try:
+            for line in (conn_dir / "modes").read_text(encoding="utf-8", errors="ignore").splitlines():
+                m = line.strip()
+                if re.match(r"^\d+x\d+$", m) and m not in resolutions:
+                    resolutions.append(m)
+        except OSError:
+            pass
+
+    native_res = resolutions[0] if resolutions else "1920x1080"
+    cfg = _load_display_cfg()
+    saved_res = str(cfg.get("resolution") or "").strip()
+    saved_hz = cfg.get("refresh_hz")
+    target_res = saved_res if re.match(r"^\d+x\d+$", saved_res) else native_res
+
+    current_hz: float | None = None
+    hz_by_res: dict[str, list[float]] = {}
+    wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
+    wlr_available = bool(wlr_bin)
+    wlr_active = False
+    if wlr_bin:
+        wenv = _detect_wayland_env()
+        if wenv.get("WAYLAND_DISPLAY"):
+            try:
+                proc = subprocess.run(
+                    [wlr_bin],
+                    env=wenv,
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                    check=False,
+                )
+                out = proc.stdout if proc.returncode == 0 else ""
+            except (FileNotFoundError, subprocess.TimeoutExpired):
+                out = ""
+            if out:
+                wlr_active = True
+                cur_out = ""
+                for raw_line in out.splitlines():
+                    if raw_line and not raw_line[0].isspace():
+                        cur_out = raw_line.split()[0].strip()
+                        if not conn:
+                            conn = cur_out
+                        continue
+                    if conn and cur_out != conn:
+                        continue
+                    mm = re.search(r"(\d+x\d+)\s*px,\s*([0-9]+(?:\.[0-9]+)?)\s*Hz", raw_line)
+                    if mm:
+                        r_str = mm.group(1)
+                        hz_val = round(float(mm.group(2)), 2)
+                        hz_by_res.setdefault(r_str, [])
+                        if hz_val not in hz_by_res[r_str]:
+                            hz_by_res[r_str].append(hz_val)
+                        if r_str not in resolutions:
+                            resolutions.append(r_str)
+                        if "current" in raw_line:
+                            target_res = r_str
+                            current_hz = hz_val
+
+    rates = sorted(hz_by_res.get(target_res) or hz_by_res.get(native_res) or [], reverse=True)
+    return {
+        "connector": conn or "N/D",
+        "resolution": target_res,
+        "native_resolution": native_res,
+        "resolutions": resolutions[:16],
+        "current_hz": current_hz,
+        "refresh_rates": rates,
+        "saved_hz": saved_hz,
+        "saved_resolution": saved_res or None,
+        "wlr_randr": wlr_available,
+        "wayland_active": wlr_active,
+        "host_model": get_host_model(),
+    }
+
+
+def apply_display_cfg(resolution: str | None, refresh_hz: float | None) -> tuple[bool, str]:
+    info = get_display_info()
+    conn = info["connector"]
+    target_res = (resolution or info["resolution"] or "1920x1080").strip()
+    if not re.match(r"^\d+x\d+$", target_res):
+        return False, "Resolução inválida (use ex.: 1920x1080)."
+    hz_num: float | None = None
+    if refresh_hz is not None:
+        try:
+            hz_num = round(float(refresh_hz), 2)
+        except (TypeError, ValueError):
+            return False, "Taxa de atualização (Hz) inválida."
+        if not (24 <= hz_num <= 500):
+            return False, "Taxa de atualização fora da faixa suportada (24–500 Hz)."
+
+    CFG_DIR.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {"resolution": target_res}
+    if hz_num is not None:
+        payload["refresh_hz"] = hz_num
+    DISPLAY_CFG_FILE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    cfg_script = Path(__file__).resolve().parent.parent / "scripts" / "configure-display.sh"
+    if cfg_script.is_file():
+        subprocess.run(["bash", str(cfg_script), "--write-rc"], env=ENV, check=False, timeout=5)
+
+    applied_live = False
+    wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
+    wenv = _detect_wayland_env()
+    if wlr_bin and wenv.get("WAYLAND_DISPLAY") and conn and conn != "N/D":
+        mode = f"{target_res}@{hz_num:g}Hz" if hz_num is not None else target_res
+        res = subprocess.run(
+            [wlr_bin, "--output", conn, "--mode", mode],
+            env=wenv,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        applied_live = res.returncode == 0
+
+    label = f"{target_res} @ {hz_num:g} Hz" if hz_num is not None else target_res
+    if applied_live:
+        return True, f"Monitor ajustado ao vivo para {label}."
+    return True, f"Salvo ({label}). Será aplicado automaticamente ao abrir o painel ou a VM."
 
 
 def get_gpu_name() -> str:
@@ -1407,6 +1598,10 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json(list_vulkan_icds())
             return
 
+        if path == "/api/display":
+            self.send_json(get_display_info())
+            return
+
         if path == "/api/vm/snapshots":
             qs = parse_qs(parsed.query)
             vm = str(qs.get("vm", [""])[0]).strip()
@@ -1484,6 +1679,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json(
                 {
                     "hostname": platform.node(),
+                    "host_model": get_host_model(),
                     "kernel": platform.release(),
                     "cpu_count": cpu_cnt,
                     "load_avg": load_str,
@@ -1619,6 +1815,23 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "message": f"GPU Vulkan salva: {icd}. Vale no próximo start da VM."})
             return
 
+        if path == "/api/display":
+            res_val = str(body.get("resolution") or "").strip() or None
+            raw_hz = body.get("refresh_hz")
+            hz_val: float | None = None
+            if raw_hz not in (None, ""):
+                try:
+                    hz_val = float(raw_hz)
+                except (TypeError, ValueError):
+                    self.send_json({"error": "Valor de Hz inválido"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+            ok, msg = apply_display_cfg(res_val, hz_val)
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json({"ok": True, "message": msg, "display": get_display_info()})
+            return
+
         if path == "/api/vm/snapshot":
             vm = str(body.get("vm", "")).strip()
             op = str(body.get("op", "")).strip()
@@ -1693,6 +1906,18 @@ class PanelHandler(BaseHTTPRequestHandler):
                 presets[name] = [max(-12, min(12, int(x))) for x in raw_gains]
             save_custom_presets(presets)
             self.send_json({"ok": True, "presets": presets})
+            return
+
+        if path == "/api/system/repair":
+            repair_script = str(Path(__file__).resolve().parent.parent / "scripts" / "setup-all.sh")
+            ok, msg = start_background_task(
+                "Reparar / Reaplicar Host",
+                ["bash", repair_script, "--repair"],
+            )
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                return
+            self.send_json({"ok": True, "message": "Reparo unificado iniciado! Acompanhe na aba Logs."})
             return
 
         if path == "/api/system/update":

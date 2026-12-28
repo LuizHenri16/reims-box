@@ -37,10 +37,13 @@ if [[ -d "${PROJECT_DIR}/.git" ]]; then
   git -C "${PROJECT_DIR}" fetch --all --tags
   git -C "${PROJECT_DIR}" pull --ff-only
 else
-  echo "Pasta ${PROJECT_DIR} ainda nao e um clone Git."
-  echo "Para habilitar atualizacoes via 'reimsbox update', clone o repo:"
-  echo "  git clone ${REPO_URL} ~/reims-box"
-  exit 1
+  echo " -> Pasta ${PROJECT_DIR} veio de uma ISO (sem .git). Inicializando clone Git automaticamente..."
+  git -C "${PROJECT_DIR}" init -b main
+  git -C "${PROJECT_DIR}" remote add origin "${REPO_URL}"
+  git -C "${PROJECT_DIR}" config core.fileMode false
+  git -C "${PROJECT_DIR}" fetch --tags origin main
+  git -C "${PROJECT_DIR}" reset --hard origin/main
+  git -C "${PROJECT_DIR}" branch --set-upstream-to=origin/main main >/dev/null 2>&1 || true
 fi
 
 chmod +x "${PROJECT_DIR}/install.sh" "${PROJECT_DIR}/scripts/"*.sh

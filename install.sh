@@ -85,6 +85,7 @@ sudo apt-get install -y \
   network-manager \
   labwc \
   cage \
+  wlr-randr \
   seatd \
   systemd-zram-generator \
   libwayland-client0 \
@@ -164,7 +165,8 @@ sudo systemctl enable --now seatd >/dev/null 2>&1 || true
 sudo systemctl enable --now NetworkManager >/dev/null 2>&1 || true
 sudo loginctl enable-linger "${TARGET_USER}" >/dev/null 2>&1 || true
 
-# Baixa latencia de audio no PipeWire (reduz delay no QEMU/macOS)
+# Garante PipeWire/WirePlumber habilitados (audio + microfone)
+systemctl --user enable --now pipewire pipewire-pulse wireplumber >/dev/null 2>&1 || true
 mkdir -p "${HOME}/.config/pipewire/pipewire.conf.d"
 cat > "${HOME}/.config/pipewire/pipewire.conf.d/10-reimsbox-lowlatency.conf" <<'EOF'
 context.properties = {
@@ -185,55 +187,10 @@ EOF
   sudo sysctl -p /etc/sysctl.d/99-reims-quiet-acpi.conf >/dev/null 2>&1 || true
 fi
 
-# Auto-detecta a resolucao nativa da tela (fallback: 1920x1080)
-DISP_RES="$(awk 'NR==1{print; exit}' /sys/class/drm/card*-eDP-*/modes /sys/class/drm/card*-*/modes 2>/dev/null || true)"
-if [[ "${DISP_RES}" =~ ^([0-9]+)x([0-9]+)$ ]]; then
-  DISP_W="${BASH_REMATCH[1]}"
-  DISP_H="${BASH_REMATCH[2]}"
-else
-  DISP_W="1920"
-  DISP_H="1080"
-fi
-echo "Resolucao detectada para labwc: ${DISP_W}x${DISP_H}"
-
-mkdir -p "${HOME}/.config/labwc"
-if [[ ! -f "${HOME}/.config/labwc/rc.xml" ]]; then
-  cat > "${HOME}/.config/labwc/rc.xml" <<EOF
-<?xml version="1.0"?>
-<labwc_config>
-  <core>
-    <decoration>server</decoration>
-    <gap>0</gap>
-  </core>
-  <windowRules>
-    <windowRule identifier="*" serverDecoration="no">
-      <action name="MoveTo" x="0" y="0"/>
-      <action name="ResizeTo" width="${DISP_W}" height="${DISP_H}"/>
-    </windowRule>
-  </windowRules>
-  <libinput>
-    <device category="touchpad">
-      <tap>yes</tap>
-      <tapButtonMap>lrm</tapButtonMap>
-      <naturalScroll>yes</naturalScroll>
-      <middleEmulation>yes</middleEmulation>
-    </device>
-  </libinput>
-  <keyboard>
-    <default />
-    <!-- Limpa atalhos do labwc para passar tudo direto ao macOS -->
-    <keybind key="A-Tab"><action name="None" /></keybind>
-    <keybind key="A-S-Tab"><action name="None" /></keybind>
-    <keybind key="A-space"><action name="None" /></keybind>
-    <keybind key="A-F4"><action name="None" /></keybind>
-    <keybind key="A-F11"><action name="None" /></keybind>
-    <keybind key="W-Tab"><action name="None" /></keybind>
-    <keybind key="W-space"><action name="None" /></keybind>
-    <repeatRate>35</repeatRate>
-    <repeatDelay>400</repeatDelay>
-  </keyboard>
-</labwc_config>
-EOF
+# Auto-detecta a resolucao nativa do conector conectado (fallback: 1920x1080)
+# e usa o helper unificado configure-display.sh (que tambem re-detecta no runtime apos reboot).
+if [[ -x "${PROJECT_DIR}/scripts/configure-display.sh" ]]; then
+  "${PROJECT_DIR}/scripts/configure-display.sh" --write-rc || true
 fi
 
 # Instala atalho global 'reimsbox' para abrir a CLI de qualquer lugar
@@ -292,25 +249,11 @@ else
   sudo systemctl enable --now reims-panel.service
 fi
 
-if [[ -x "${PROJECT_DIR}/scripts/install-grub-theme.sh" && -d /boot/grub ]]; then
-  "${PROJECT_DIR}/scripts/install-grub-theme.sh" || echo "AVISO: nao foi possivel aplicar o tema GRUB."
-fi
-
-if [[ -x "${PROJECT_DIR}/scripts/install-plymouth-theme.sh" ]]; then
-  "${PROJECT_DIR}/scripts/install-plymouth-theme.sh" || echo "AVISO: nao foi possivel aplicar o splash Plymouth."
-fi
-
-if [[ -x "${PROJECT_DIR}/scripts/enable-laptop-controls.sh" ]]; then
-  "${PROJECT_DIR}/scripts/enable-laptop-controls.sh" || echo "AVISO: nao foi possivel configurar controles termicos/bateria."
-fi
-
-# Libera gerenciamento de Wi-Fi pelo NetworkManager (evita 'unmanaged' no painel)
-if [[ -f /etc/network/interfaces ]] && grep -qE '^\s*(allow-hotplug|auto|iface)\s+wl' /etc/network/interfaces; then
-  if [[ -z "${SSH_TTY:-}" && -x "${PROJECT_DIR}/scripts/enable-wifi-nm.sh" ]]; then
-    "${PROJECT_DIR}/scripts/enable-wifi-nm.sh" --yes || echo "AVISO: migre o Wi-Fi depois com ${PROJECT_DIR}/scripts/enable-wifi-nm.sh"
+if [[ -x "${PROJECT_DIR}/scripts/setup-all.sh" ]]; then
+  if [[ -n "${SSH_TTY:-}" ]]; then
+    "${PROJECT_DIR}/scripts/setup-all.sh" --skip-wifi || echo "AVISO: algumas etapas reportaram avisos (rode './scripts/setup-all.sh --repair' localmente)."
   else
-    echo " -> Wi-Fi em /etc/network/interfaces detectado."
-    echo "    Para controlar pelo painel, rode localmente: ${PROJECT_DIR}/scripts/enable-wifi-nm.sh"
+    "${PROJECT_DIR}/scripts/setup-all.sh" || echo "AVISO: algumas etapas reportaram avisos (veja acima ou rode './scripts/setup-all.sh --repair')."
   fi
 fi
 

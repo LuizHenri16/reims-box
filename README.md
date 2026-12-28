@@ -194,7 +194,7 @@ http://<IP_DO_HOST>:8088
 │   ├── launch-vm.sh              # Abre VM via labwc -S (suporta VK_ICD_FILENAMES e baixa latencia)
 │   ├── run-vm-session.sh         # Mantem sessao Wayland viva enquanto o QEMU estiver rodando
 │   ├── enable-autostart.sh       # Autoboot da VM + Auto-CLI + desligamento sincronizado
-│   ├── enable-laptop-controls.sh # samsung_galaxybook + permissoes bateria/perfil termico
+│   ├── enable-laptop-controls.sh # Controles de bateria/perfil termico (com deteccao DMI)
 │   ├── fix-audio-touchpad.sh     # Correcao rapida de audio SOF + tap-to-click
 │   ├── install-grub-theme.sh     # Tema GRUB ReimsBox (Python stdlib, sem Pillow)
 │   ├── create-sequoia.sh         # Atalho CLI para criar VMs sequoia/tahoe

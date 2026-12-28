@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Corrige audio (Intel Alder Lake SOF) e touchpad (tap-to-click via labwc) no Galaxy Book2.
+# Corrige audio (SOF / PipeWire / ALSA) e touchpad (tap-to-click via labwc).
 # Uso: ./scripts/fix-audio-touchpad.sh
 
 if [[ "${EUID}" -eq 0 ]]; then
@@ -83,7 +83,7 @@ echo "================================================================"
 echo " Placas de som detectadas agora (aplay -l):"
 aplay -l || true
 echo "================================================================"
-echo " Pronto! Reinicie o Galaxy Book2 (sudo reboot) para carregar:"
+echo " Pronto! Reinicie o computador (sudo reboot) para carregar:"
 echo "   - firmware-sof-signed (audio Intel 12a geracao)"
 echo "   - grupo audio"
 echo "   - labwc com tap-to-click no touchpad"

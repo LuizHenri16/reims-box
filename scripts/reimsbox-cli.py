@@ -697,7 +697,7 @@ def draw_dashboard() -> None:
 
 
 def main() -> None:
-    if len(sys.argv) > 1 and sys.argv[1] in ("--cli-on", "--cli-off", "--clear-pin", "update", "panel"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("--cli-on", "--cli-off", "--clear-pin", "update", "panel", "repair"):
         CFG_DIR.mkdir(parents=True, exist_ok=True)
         if sys.argv[1] == "--cli-on":
             AUTO_CLI_FLAG.write_text("1", encoding="utf-8")
@@ -712,6 +712,8 @@ def main() -> None:
             run_cmd(["bash", str(SCRIPT_DIR / "update.sh"), *sys.argv[2:]])
         elif sys.argv[1] == "panel":
             run_cmd(["bash", str(SCRIPT_DIR / "launch-panel.sh"), *sys.argv[2:]])
+        elif sys.argv[1] == "repair":
+            run_cmd(["bash", str(SCRIPT_DIR / "setup-all.sh"), "--repair", *sys.argv[2:]])
         return
 
     if not list_vms() and sys.stdin.isatty():
