@@ -83,7 +83,7 @@ HTML_PAGE = r"""<!doctype html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#141517">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -127,16 +127,17 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    html, body { height: 100%; max-width: 100%; margin: 0; overflow-x: hidden; }
+    html, body { min-height: 100%; max-width: 100%; margin: 0; overflow-x: hidden; background: var(--bg); }
     body {
       font-family: system-ui, -apple-system, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
       background:
-        radial-gradient(640px 320px at 85% -5%, rgba(240, 169, 76, .045), transparent 65%),
-        radial-gradient(560px 320px at 10% 100%, rgba(134, 239, 172, .035), transparent 65%),
+        radial-gradient(640px 320px at 85% -5%, rgba(240, 169, 76, .05), transparent 65%) no-repeat fixed,
+        radial-gradient(560px 320px at 10% 100%, rgba(134, 239, 172, .04), transparent 65%) no-repeat fixed,
         var(--bg);
       color: var(--text);
       line-height: 1.4;
       width: 100%;
+      font-size: 15px;
     }
     code { overflow-wrap: anywhere; word-break: break-word; }
 
@@ -229,6 +230,9 @@ HTML_PAGE = r"""<!doctype html>
       display: flex;
       align-items: center;
       gap: 8px;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
       overflow-x: auto;
       scrollbar-width: none;
       padding-bottom: 4px;
@@ -994,7 +998,11 @@ HTML_PAGE = r"""<!doctype html>
       .vm-actions { grid-template-columns: 1fr 1fr auto; }
       .stat-chip.right { margin-left: 0; }
       .callout { font-size: .79rem; padding: 10px 12px; overflow-wrap: anywhere; }
-      pre { font-size: .74rem; padding: 10px; max-height: 300px; }
+      pre { font-size: .75rem; padding: 10px; max-height: 300px; max-width: 100%; overflow-x: auto; white-space: pre; word-break: normal; -webkit-overflow-scrolling: touch; }
+      .stat-chip { font-size: .78rem; padding: 7px 11px; }
+      .card-title { font-size: 1.05rem; }
+      .btn { min-height: 44px; font-size: .88rem; }
+      .btn.sm { min-height: 38px; font-size: .82rem; }
 
       /* Bottom Sheet on phones */
       .backdrop { align-items: flex-end; padding: 0; }
