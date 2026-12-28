@@ -45,7 +45,7 @@ if command -v labwc >/dev/null 2>&1; then
     "${SCRIPT_DIR}/configure-display.sh" --write-rc || true
   fi
   echo "==> TTY puro detectado. Abrindo VM '${VM_NAME}' via labwc (com tap-to-click)..."
-  exec labwc -S "bash ${SCRIPT_DIR}/configure-display.sh --apply-hz; exec bash ${SCRIPT_DIR}/run-vm-session.sh ${VM_NAME}"
+  exec labwc -S "bash ${SCRIPT_DIR}/run-vm-session.sh ${VM_NAME}"
 fi
 
 if command -v cage >/dev/null 2>&1; then

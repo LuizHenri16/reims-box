@@ -57,7 +57,7 @@ run_kiosk() {
       "${SCRIPT_DIR}/configure-display.sh" --write-rc || true
     fi
     echo "==> Abrindo Painel ReimsBox em tela cheia via labwc (Ctrl+Q para sair)..."
-    labwc -S "bash ${SCRIPT_DIR}/configure-display.sh --apply-hz; exec python3 ${KIOSK} ${URL}"
+    labwc -S "bash ${SCRIPT_DIR}/run-panel-session.sh ${URL}"
     return
   fi
 

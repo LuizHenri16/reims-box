@@ -6,6 +6,10 @@ set -euo pipefail
 # o labwc -S fecha junto de forma limpa.
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
+  bash "${SCRIPT_DIR}/configure-display.sh" --apply-hz || true
+fi
 VM_NAME="${1:-mac}"
 PID_LOG="$(mktemp)"
 IDLE_PID=""
