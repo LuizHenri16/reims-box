@@ -235,6 +235,103 @@ def _load_display_cfg() -> dict[str, Any]:
         return {}
 
 
+def _parse_dtd(block: bytes) -> tuple[str, float] | None:
+    if len(block) < 18:
+        return None
+    pclk_10khz = block[0] | (block[1] << 8)
+    if pclk_10khz == 0:
+        return None
+    h_active = block[2] | ((block[4] & 0xF0) << 4)
+    h_blank = block[3] | ((block[4] & 0x0F) << 8)
+    v_active = block[5] | ((block[7] & 0xF0) << 4)
+    v_blank = block[6] | ((block[7] & 0x0F) << 8)
+    if h_active < 640 or v_active < 480:
+        return None
+    total = (h_active + h_blank) * (v_active + v_blank)
+    if total <= 0:
+        return None
+    hz = (pclk_10khz * 10000.0) / total
+    if not (24.0 <= hz <= 500.0):
+        return None
+    return f"{h_active}x{v_active}", round(hz, 2)
+
+
+def _parse_edid_modes(edid_path: Path) -> tuple[dict[str, list[float]], int | None]:
+    """Extrai taxas de atualizacao (Hz) do EDID binario (base + CTA-861) sem deps externas."""
+    hz_by_res: dict[str, list[float]] = {}
+    max_vfreq: int | None = None
+    try:
+        data = edid_path.read_bytes()
+    except OSError:
+        return hz_by_res, max_vfreq
+    if len(data) < 128 or data[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+        return hz_by_res, max_vfreq
+
+    def _add(res: str, hz: float) -> None:
+        # Normaliza pequenas fracoes de video (ex.: 59.94 -> 60 ou 179.96 -> 180) mantendo inteiro quando proximo
+        if abs(hz - round(hz)) <= 0.15:
+            hz = float(round(hz))
+        lst = hz_by_res.setdefault(res, [])
+        if all(abs(existing - hz) > 0.25 for existing in lst):
+            lst.append(hz)
+
+    # 1. Bloco base: 4 descritores de 18 bytes (bytes 54..125)
+    for off in (54, 72, 90, 108):
+        desc = data[off : off + 18]
+        if desc[:3] == b"\x00\x00\x00" and desc[3] == 0xFD:
+            # Monitor Range Limits
+            max_v = desc[6]
+            if desc[4] & 0x02:
+                max_v += 255
+            if 30 <= max_v <= 500:
+                max_vfreq = max(max_vfreq or 0, int(max_v))
+            continue
+        parsed = _parse_dtd(desc)
+        if parsed:
+            _add(*parsed)
+
+    # 2. Blocos de extensao (128 bytes cada)
+    num_ext = data[126]
+    for i in range(1, num_ext + 1):
+        base = i * 128
+        if base + 128 > len(data):
+            break
+        ext = data[base : base + 128]
+        # CTA-861 (tag 0x02): DTDs comecam no offset indicado em ext[2]
+        if ext[0] == 0x02:
+            dtd_start = ext[2]
+            if 4 <= dtd_start <= 110:
+                pos = dtd_start
+                while pos + 18 <= 127:
+                    parsed = _parse_dtd(ext[pos : pos + 18])
+                    if parsed:
+                        _add(*parsed)
+                    pos += 18
+        # DisplayID (tag 0x70): busca blocos Type I Detailed Timing (tag 0x03)
+        elif ext[0] == 0x70:
+            pos = 5
+            end = min(127, 5 + ext[2])
+            while pos + 3 <= end:
+                tag = ext[pos]
+                blen = ext[pos + 2]
+                if tag == 0x03 and blen >= 20:
+                    for d_off in range(pos + 3, pos + 3 + blen - 19, 20):
+                        t = ext[d_off : d_off + 20]
+                        pclk = (t[0] | (t[1] << 8) | (t[2] << 16)) + 1
+                        h_act = (t[4] | (t[5] << 8)) + 1
+                        h_blk = (t[6] | (t[7] << 8)) + 1
+                        v_act = (t[12] | (t[13] << 8)) + 1
+                        v_blk = (t[14] | (t[15] << 8)) + 1
+                        total = (h_act + h_blk) * (v_act + v_blk)
+                        if h_act >= 640 and v_act >= 480 and total > 0:
+                            hz = (pclk * 10000.0) / total
+                            if 24.0 <= hz <= 500.0:
+                                _add(f"{h_act}x{v_act}", round(hz, 2))
+                pos += 3 + blen
+
+    return hz_by_res, max_vfreq
+
+
 def _detect_wayland_env() -> dict[str, str]:
     env = ENV.copy()
     if env.get("WAYLAND_DISPLAY"):
@@ -311,6 +408,27 @@ def get_display_info() -> dict[str, Any]:
                             current_hz = hz_val
 
     rates = sorted(hz_by_res.get(target_res) or hz_by_res.get(native_res) or [], reverse=True)
+    source = "wlr-randr" if rates else ""
+
+    # Fallback / complemento: le EDID binario direto do sysfs (funciona mesmo sem Wayland ativo!)
+    edid_max_vfreq: int | None = None
+    if conn_dir and (conn_dir / "edid").is_file():
+        edid_rates, edid_max_vfreq = _parse_edid_modes(conn_dir / "edid")
+        cand = edid_rates.get(target_res) or edid_rates.get(native_res) or []
+        for hz in cand:
+            if all(abs(existing - hz) > 0.25 for existing in rates):
+                rates.append(hz)
+        if edid_max_vfreq:
+            # Adiciona passos comuns ate o limite maximo anunciado pelo monitor (ex.: 180 Hz)
+            for step in (60.0, 75.0, 100.0, 120.0, 144.0, 165.0, 180.0, 200.0, 240.0, 360.0):
+                if step <= edid_max_vfreq + 0.5 and all(abs(existing - step) > 0.5 for existing in rates):
+                    rates.append(step)
+            if all(abs(existing - float(edid_max_vfreq)) > 0.5 for existing in rates):
+                rates.append(float(edid_max_vfreq))
+        if rates and not source:
+            source = "edid"
+
+    rates = sorted(rates, reverse=True)
     return {
         "connector": conn or "N/D",
         "resolution": target_res,
@@ -318,6 +436,8 @@ def get_display_info() -> dict[str, Any]:
         "resolutions": resolutions[:16],
         "current_hz": current_hz,
         "refresh_rates": rates,
+        "max_hz": edid_max_vfreq or (rates[0] if rates else None),
+        "rates_source": source or "none",
         "saved_hz": saved_hz,
         "saved_resolution": saved_res or None,
         "wlr_randr": wlr_available,

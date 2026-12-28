@@ -292,9 +292,13 @@ async function loadDisplay() {
         return `<option value="${hz}" data-res="${esc(res)}" ${selected}>${esc(res)} @ ${hz} Hz</option>`;
       }).join('');
       if (note) {
-        note.textContent = d.wayland_active
-          ? 'Sessão Wayland ativa — alterações são aplicadas imediatamente via wlr-randr.'
-          : 'A taxa escolhida será aplicada automaticamente ao abrir o painel ou a VM.';
+        if (d.wayland_active) {
+          note.textContent = 'Sessão Wayland ativa (wlr-randr) — alterações são aplicadas imediatamente.';
+        } else if (d.rates_source === 'edid') {
+          note.textContent = 'Taxas lidas direto do EDID do monitor — a taxa escolhida será aplicada automaticamente ao abrir o painel ou a VM.';
+        } else {
+          note.textContent = 'A taxa escolhida será aplicada automaticamente ao abrir o painel ou a VM.';
+        }
       }
     } else {
       sel.innerHTML = `<option value="" data-res="${esc(res)}">${esc(res)} (taxa automática)</option>`;
