@@ -86,6 +86,7 @@ sudo apt-get install -y \
   labwc \
   cage \
   seatd \
+  systemd-zram-generator \
   libwayland-client0 \
   libxkbcommon0
 
