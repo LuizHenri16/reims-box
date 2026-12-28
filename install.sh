@@ -202,7 +202,15 @@ if [[ ! -f "${HOME}/.config/labwc/rc.xml" ]]; then
     </device>
   </libinput>
   <keyboard>
-    <!-- Sem <default/>: impede o labwc de capturar Alt+Tab, Alt+Space etc., repassando tudo ao macOS -->
+    <default />
+    <!-- Limpa atalhos do labwc para passar tudo direto ao macOS -->
+    <keybind key="A-Tab" />
+    <keybind key="A-S-Tab" />
+    <keybind key="A-space" />
+    <keybind key="A-F4" />
+    <keybind key="A-F11" />
+    <keybind key="W-Tab" />
+    <keybind key="W-space" />
     <repeatRate>35</repeatRate>
     <repeatDelay>400</repeatDelay>
   </keyboard>
