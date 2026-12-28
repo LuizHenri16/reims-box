@@ -551,7 +551,7 @@ def set_quantum(quantum: int) -> tuple[bool, str]:
     if quantum not in (128, 256, 512, 1024):
         return False, "Quantum invalido (use 128, 256, 512 ou 1024)."
     min_q = max(64, quantum // 2)
-    max_q = min(2048, quantum * 2)
+    max_q = quantum
     PIPEWIRE_LATENCY_CONF.parent.mkdir(parents=True, exist_ok=True)
     PIPEWIRE_LATENCY_CONF.write_text(
         f"""context.properties = {{
@@ -564,6 +564,10 @@ def set_quantum(quantum: int) -> tuple[bool, str]:
 """,
         encoding="utf-8",
     )
+    # Mantem o filtro EQ sincronizado com o mesmo quantum (evita delay extra)
+    eq = load_eq_state()
+    if eq["enabled"] and any(g != 0 for g in eq["gains"]):
+        return write_pipewire_eq(True, eq["gains"])
     res = subprocess.run(
         ["systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"],
         env=ENV, capture_output=True, text=True, timeout=15, check=False,
@@ -837,12 +841,14 @@ def write_pipewire_eq(enabled: bool, gains: list[int]) -> tuple[bool, str]:
         if PIPEWIRE_EQ_CONF.exists():
             PIPEWIRE_EQ_CONF.unlink()
     else:
+        q = get_quantum()
         conf = f"""context.modules = [
   {{
     name = libpipewire-module-filter-chain
     args = {{
       node.description = "ReimsBox Equalizer"
       media.name = "ReimsBox Equalizer"
+      node.latency = "{q}/48000"
       filter.graph = {{
         nodes = [
           {{ type = builtin name = eq_b1 label = bq_lowshelf  control = {{ "Freq" = 60.0    "Q" = 0.7 "Gain" = {gains[0]:.1f} }} }}
@@ -858,10 +864,19 @@ def write_pipewire_eq(enabled: bool, gains: list[int]) -> tuple[bool, str]:
           {{ output = "eq_b4:Out" input = "eq_b5:In" }}
         ]
       }}
+      audio.rate = 48000
       audio.channels = 2
       audio.position = [ FL FR ]
-      capture.props = {{ node.name = "effect_input.reimsbox_eq" media.class = Audio/Sink }}
-      playback.props = {{ node.name = "effect_output.reimsbox_eq" node.passive = true }}
+      capture.props = {{
+        node.name = "effect_input.reimsbox_eq"
+        media.class = Audio/Sink
+        node.latency = "{q}/48000"
+      }}
+      playback.props = {{
+        node.name = "effect_output.reimsbox_eq"
+        node.passive = true
+        node.latency = "{q}/48000"
+      }}
     }}
   }}
 ]
@@ -1031,7 +1046,7 @@ def write_pipewire_mic_config(
     name = libpipewire-module-echo-cancel
     args = {{
       library.name = aec/libspa-aec-webrtc
-      node.latency = 1024/48000
+      node.latency = 480/48000
       monitor.mode = {b(aec)}
       aec.args = {{
         webrtc.noise_suppression = {b(noise)}
