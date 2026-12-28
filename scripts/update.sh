@@ -46,7 +46,16 @@ fi
 chmod +x "${PROJECT_DIR}/install.sh" "${PROJECT_DIR}/scripts/"*.sh
 
 echo "==> [2/4] Validando sintaxe Python..."
-python3 -m py_compile "${PROJECT_DIR}/panel/app.py" "${PROJECT_DIR}/scripts/reimsbox-cli.py"
+python3 -m py_compile "${PROJECT_DIR}/panel/app.py" "${PROJECT_DIR}/scripts/reimsbox-cli.py" "${PROJECT_DIR}/scripts/panel-kiosk.py"
+
+if [[ "${REIMS_PANEL_SELF_UPDATE:-0}" -ne 1 && ! -x /usr/local/bin/reimsbox-panel && -f "${PROJECT_DIR}/scripts/launch-panel.sh" ]]; then
+  echo " -> Criando atalho global /usr/local/bin/reimsbox-panel..."
+  sudo tee /usr/local/bin/reimsbox-panel >/dev/null <<EOF
+#!/usr/bin/env bash
+exec bash "${PROJECT_DIR}/scripts/launch-panel.sh" "\$@"
+EOF
+  sudo chmod +x /usr/local/bin/reimsbox-panel
+fi
 
 if [[ "${REIMS_PANEL_SELF_UPDATE:-0}" -eq 1 ]]; then
   echo "==> [3/4] Atualizacao iniciada pelo painel; reinicio automatico sera feito pelo servico."

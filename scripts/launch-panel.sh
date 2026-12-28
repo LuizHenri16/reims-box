@@ -27,6 +27,15 @@ if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]; then
   exec python3 "${KIOSK}" "${URL}"
 fi
 
+CUR_TTY="$(tty 2>/dev/null || true)"
+if [[ -n "${SSH_TTY:-}" || ! "${CUR_TTY}" =~ ^/dev/tty[0-9]+$ ]]; then
+  echo "Erro: o painel fullscreen (labwc/WebKitGTK) precisa ser aberto no console local (/dev/tty1), nao via SSH."
+  echo "Use o teclado do proprio notebook/desktop (Ctrl+Alt+F1 ou ao cancelar o autoboot) e rode:"
+  echo "  reimsbox-panel"
+  echo "Ou acesse pelo navegador em outro dispositivo: http://<IP_DO_HOST>:8088"
+  exit 1
+fi
+
 if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
   UID_NUM="$(id -u)"
   if [[ -d "/run/user/${UID_NUM}" ]]; then
