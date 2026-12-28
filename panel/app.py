@@ -657,20 +657,90 @@ def get_boot_mode() -> str:
     return "cli" if AUTO_CLI_FLAG.exists() else "bash"
 
 
+def _run_nmcli(nmcli: str, args: list[str], timeout: int = 12) -> tuple[int, str, str]:
+    nm_env = ENV.copy()
+    nm_env["LC_ALL"] = "C"
+    nm_env["LANG"] = "C"
+    try:
+        res = subprocess.run(
+            [nmcli, *args],
+            env=nm_env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return res.returncode, res.stdout.strip(), res.stderr.strip()
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        return 1, "", str(exc)
+
+
 def get_wifi_info(rescan: bool = False) -> dict[str, Any]:
     nmcli = shutil.which("nmcli", path=ENV["PATH"])
     if not nmcli:
         return {"available": False, "error": "Instale network-manager (nmcli)", "active_ssid": "", "networks": []}
+
+    # Verifica se existe placa Wi-Fi e se ela está gerenciada pelo NetworkManager
+    d_rc, d_out, d_err = _run_nmcli(nmcli, ["-t", "-f", "DEVICE,TYPE,STATE", "dev"], timeout=6)
+    wifi_devs: list[tuple[str, str]] = []
+    if d_rc == 0:
+        for line in d_out.splitlines():
+            parts = re.split(r"(?<!\\):", line)
+            if len(parts) >= 3 and parts[1].strip() == "wifi":
+                wifi_devs.append((parts[0].strip(), parts[2].strip()))
+    if d_rc != 0 and ("not running" in d_err.lower() or "could not" in d_err.lower()):
+        return {"available": False, "error": f"NetworkManager inativo: {d_err}", "active_ssid": "", "networks": []}
+    if d_rc == 0 and not wifi_devs:
+        return {"available": True, "active_ssid": "", "networks": [], "error": "Nenhuma interface Wi-Fi detectada neste host."}
+    if wifi_devs and all("unmanaged" in st.lower() for _, st in wifi_devs):
+        return {
+            "available": True,
+            "active_ssid": "",
+            "networks": [],
+            "error": "Wi-Fi não gerenciado pelo NetworkManager (em uso por /etc/network/interfaces).",
+        }
+
+    scan_err = ""
+    raw = ""
+    rc = 0
     if rescan:
-        run_quick([nmcli, "dev", "wifi", "rescan"], timeout=10)
-    raw = run_quick([nmcli, "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list"], timeout=10)
+        rc, raw, scan_err = _run_nmcli(
+            nmcli,
+            ["-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"],
+            timeout=15,
+        )
+        # Alguns drivers/serviços systemd falham no rescan ativo; cai para o cache existente
+        if rc != 0 or not raw:
+            rc2, raw2, err2 = _run_nmcli(
+                nmcli,
+                ["-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"],
+                timeout=8,
+            )
+            if raw2:
+                raw = raw2
+                rc = rc2
+            elif err2 and not scan_err:
+                scan_err = err2
+    else:
+        rc, raw, scan_err = _run_nmcli(
+            nmcli,
+            ["-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"],
+            timeout=8,
+        )
+        if rc == 0 and not raw:
+            rc, raw, scan_err = _run_nmcli(
+                nmcli,
+                ["-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"],
+                timeout=15,
+            )
+
     best: dict[str, dict[str, Any]] = {}
     active_ssid = ""
     for line in raw.splitlines():
-        parts = line.split(":")
+        parts = [p.replace(r"\:", ":").replace(r"\\", "\\") for p in re.split(r"(?<!\\):", line)]
         if len(parts) < 4:
             continue
-        is_active = parts[0].strip().lower() == "yes"
+        is_active = parts[0].strip().lower() in ("yes", "sim")
         ssid = parts[1].strip()
         if not ssid:
             continue
@@ -686,21 +756,25 @@ def get_wifi_info(rescan: bool = False) -> dict[str, Any]:
         prev = best.get(ssid)
         if not prev or is_active or (not prev["active"] and sig > prev["signal"]):
             best[ssid] = {"ssid": ssid, "signal": sig, "security": sec, "active": is_active}
+
     nets = sorted(best.values(), key=lambda x: (not x["active"], -x["signal"]))
-    return {"available": True, "active_ssid": active_ssid, "networks": nets[:30]}
+    resp: dict[str, Any] = {"available": True, "active_ssid": active_ssid, "networks": nets[:30]}
+    if not nets and scan_err:
+        resp["error"] = scan_err
+    return resp
 
 
 def connect_wifi_network(ssid: str, password: str) -> tuple[bool, str]:
     nmcli = shutil.which("nmcli", path=ENV["PATH"])
     if not nmcli:
         return False, "nmcli não encontrado (network-manager)"
-    cmd = [nmcli, "dev", "wifi", "connect", ssid]
+    args = ["dev", "wifi", "connect", ssid]
     if password:
-        cmd += ["password", password]
-    res = subprocess.run(cmd, env=ENV, capture_output=True, text=True, timeout=25, check=False)
-    out = (res.stdout + res.stderr).strip()
-    if res.returncode != 0:
-        return False, out or "Falha ao conectar no Wi-Fi"
+        args += ["password", password]
+    rc, out, err = _run_nmcli(nmcli, args, timeout=25)
+    msg = (out + (" " + err if err else "")).strip()
+    if rc != 0:
+        return False, msg or "Falha ao conectar no Wi-Fi"
     return True, f"Conectado em '{ssid}'!"
 
 

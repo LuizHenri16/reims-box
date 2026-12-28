@@ -224,14 +224,20 @@ async function loadWifi(rescan = false) {
       if (sel) sel.innerHTML = '<option value="">NetworkManager não disponível</option>';
       return;
     }
-    if (st) st.textContent = d.active_ssid ? `Conectado em: ${d.active_ssid}` : 'Nenhuma rede Wi-Fi conectada';
+    if (st) {
+      if (d.error) st.textContent = d.error;
+      else st.textContent = d.active_ssid ? `Conectado em: ${d.active_ssid}` : 'Nenhuma rede Wi-Fi conectada';
+    }
     const nets = d.networks || [];
     if (sel) {
       sel.innerHTML = nets.map(n =>
         `<option value="${esc(n.ssid)}" ${n.active ? 'selected' : ''}>${esc(n.ssid)} (${n.signal}%${n.security ? ' · ' + esc(n.security) : ' · aberta'})</option>`
-      ).join('') || '<option value="">Nenhuma rede encontrada</option>';
+      ).join('') || `<option value="">${esc(d.error || 'Nenhuma rede encontrada')}</option>`;
     }
-    if (rescan) toast(`${nets.length} rede(s) Wi-Fi encontrada(s).`);
+    if (rescan) {
+      if (d.error && !nets.length) toast(d.error, 'warn', 6000);
+      else toast(`${nets.length} rede(s) Wi-Fi encontrada(s).`);
+    }
   } catch (e) { console.error(e); }
 }
 
