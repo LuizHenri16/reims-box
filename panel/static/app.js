@@ -1,0 +1,1058 @@
+const TITLES = {
+  overview: ['ReimsBox', 'Visão em tempo real · Debian 13 + KVM + Vulkan'],
+  vms: ['Máquinas Virtuais', 'Gerencie, ligue ou ajuste CPU, RAM e disco'],
+  create: ['Criar Nova VM', 'Escolha o macOS (Sequoia ou Tahoe) e os recursos'],
+  audio: ['Áudio & Equalizador', 'Perfis PipeWire, volume, latência, teste e EQ'],
+  system: ['Sistema', 'Atualizações, GPU Vulkan, segurança e energia'],
+  logs: ['Diagnóstico & Logs', 'reims-ctl doctor, Vulkan, USB e console ao vivo']
+};
+
+let selectedOs = 'sequoia';
+let vmFilter = 'all';
+let autoRefresh = true;
+let timerId = null;
+let lastVms = [];
+let editingVm = null;
+let slidersInit = false;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+
+let _confirmRes = null;
+function askConfirm(msg, danger = false, title = 'Confirmar ação') {
+  document.getElementById('confirmTitle').textContent = title;
+  document.getElementById('confirmMsg').textContent = msg;
+  const okBtn = document.getElementById('confirmOkBtn');
+  okBtn.className = danger ? 'btn danger' : 'btn primary';
+  okBtn.textContent = danger ? 'Confirmar' : 'Continuar';
+  document.getElementById('confirmBackdrop').classList.add('open');
+  return new Promise(res => { _confirmRes = res; });
+}
+function resolveConfirm(val) {
+  document.getElementById('confirmBackdrop').classList.remove('open');
+  if (_confirmRes) { _confirmRes(Boolean(val)); _confirmRes = null; }
+}
+
+async function withLoading(btn, fn) {
+  if (btn && btn.classList) btn.classList.add('is-loading');
+  try { return await fn(); }
+  finally { if (btn && btn.classList) btn.classList.remove('is-loading'); }
+}
+
+function toast(msg, kind = 'ok', ms = 3600) {
+  const wrap = document.getElementById('toastWrap');
+  if (!wrap) return;
+  const el = document.createElement('div');
+  el.className = 'toast' + (kind === 'err' ? ' err' : (kind === 'warn' ? ' warn' : ''));
+  const ico = kind === 'err' ? '✕' : (kind === 'warn' ? '!' : '✓');
+  const col = kind === 'err' ? 'var(--coral)' : (kind === 'warn' ? 'var(--amber)' : 'var(--mint)');
+  el.innerHTML = `<span style="color:${col};font-weight:800;line-height:1.3">${ico}</span><span style="flex:1;white-space:pre-line">${esc(msg)}</span>`;
+  const dismiss = () => {
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 220);
+  };
+  el.onclick = dismiss;
+  wrap.appendChild(el);
+  setTimeout(dismiss, ms);
+}
+
+function switchTab(id) {
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
+  document.querySelectorAll('.section').forEach(s => s.classList.toggle('active', s.id === 'tab-' + id));
+  const [t, sub] = TITLES[id] || TITLES.overview;
+  document.getElementById('pageTitle').textContent = t;
+  document.getElementById('pageSub').textContent = sub;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function selectOs(os) {
+  selectedOs = os;
+  document.querySelectorAll('.os-opt').forEach(el => el.classList.toggle('selected', el.dataset.os === os));
+}
+
+function setFilter(f) {
+  vmFilter = f;
+  document.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === f));
+  renderAllVms();
+}
+
+function toggleAuto() {
+  autoRefresh = !autoRefresh;
+  document.getElementById('autoToggle').classList.toggle('on', autoRefresh);
+  if (autoRefresh) {
+    refresh();
+    startTimer();
+  } else if (timerId) {
+    clearInterval(timerId);
+    timerId = null;
+  }
+}
+
+function startTimer() {
+  if (timerId) clearInterval(timerId);
+  timerId = setInterval(() => { if (autoRefresh && !document.hidden) refresh(); }, 3000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && autoRefresh) refresh();
+});
+
+function filteredVms() {
+  if (vmFilter === 'running') return lastVms.filter(v => v.running);
+  if (vmFilter === 'stopped') return lastVms.filter(v => !v.running);
+  return lastVms;
+}
+
+function renderVmList(vms, targetId) {
+  const box = document.getElementById(targetId);
+  if (!vms.length) {
+    box.innerHTML = `<div class="empty">Nenhuma VM neste filtro ainda.</div>`;
+    return;
+  }
+  box.innerHTML = vms.map(vm => {
+    const pillCls = vm.running ? 'status-pill ok' : 'status-pill';
+    const label = vm.running ? 'Rodando' : 'Parada';
+    const isBoot = vm.name === bootVmName;
+    return `
+      <div class="vm-card">
+        <div class="vm-head">
+          <div>
+            <div class="vm-name">${esc(vm.name)} ${isBoot ? '<span class="mini-badge ok" style="margin-left:6px;vertical-align:middle">Boot</span>' : ''}</div>
+            <div class="vm-sub">${esc(vm.os_label || 'macOS VM')}</div>
+          </div>
+          <span class="${pillCls}"><span class="dot"></span>${label}</span>
+        </div>
+        <div class="vm-specs">
+          <div class="spec-box"><div class="spec-k">CPUs</div><div class="spec-v">${esc(vm.cpus ?? 'Auto')}</div></div>
+          <div class="spec-box"><div class="spec-k">RAM</div><div class="spec-v">${esc(vm.memory || 'Auto')}</div></div>
+          <div class="spec-box"><div class="spec-k">Disco</div><div class="spec-v">${esc(vm.disk_used || 'N/D')}</div></div>
+        </div>
+        <div class="vm-actions">
+          <button class="btn mint sm" ${vm.running ? 'disabled' : ''} onclick="runVmAction('start','${esc(vm.name)}')">Iniciar</button>
+          <button class="btn danger sm" ${!vm.running ? 'disabled' : ''} onclick="runVmAction('stop','${esc(vm.name)}')">Parar</button>
+          <button class="btn sm icon-only" onclick="openEdit('${esc(vm.name)}')" aria-label="Editar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </button>
+        </div>
+        ${!isBoot ? `<button class="btn sm" style="width:100%" onclick="setBootVm('${esc(vm.name)}')">Definir como boot padrão</button>` : ''}
+      </div>`;
+  }).join('');
+}
+
+function renderAllVms() {
+  const f = filteredVms();
+  renderVmList(f, 'overviewVms');
+  renderVmList(f, 'vmCards');
+}
+
+function openEdit(name) {
+  const vm = lastVms.find(v => v.name === name);
+  if (!vm) return;
+  editingVm = name;
+  document.getElementById('editVmName').textContent = name;
+  document.getElementById('editCpus').value = vm.cpus || 6;
+  const m = String(vm.memory || '10').match(/\d+/);
+  document.getElementById('editRam').value = m ? parseInt(m[0], 10) : 10;
+  document.getElementById('editRes').value = vm.resolution || '1920x1080';
+  document.getElementById('editBorderless').value = vm.borderless ? 'true' : 'false';
+  document.getElementById('editBackdrop').classList.add('open');
+  loadSnapshots(name);
+}
+
+async function loadSnapshots(vm) {
+  const box = document.getElementById('snapList');
+  box.innerHTML = '<div style="font-size:.78rem;color:var(--muted)">Carregando...</div>';
+  const r = await fetch('/api/vm/snapshots?vm=' + encodeURIComponent(vm));
+  const d = await r.json();
+  const snaps = d.snapshots || [];
+  if (!snaps.length) {
+    box.innerHTML = '<div style="font-size:.78rem;color:var(--muted)">Nenhum snapshot ainda.</div>';
+    return;
+  }
+  box.innerHTML = snaps.map(s => `
+    <div class="snap-item">
+      <span><strong>${esc(s.tag)}</strong> <span style="color:var(--muted)">${esc(s.size || '')}</span></span>
+      <span class="btn-row" style="gap:5px">
+        <button class="btn mint sm" style="min-height:28px;padding:0 9px;font-size:.74rem" onclick="snapAction('restore','${esc(s.tag)}')">Restaurar</button>
+        <button class="btn danger sm" style="min-height:28px;padding:0 9px;font-size:.74rem" onclick="snapAction('delete','${esc(s.tag)}')">✕</button>
+      </span>
+    </div>`).join('');
+}
+
+async function snapAction(op, tagArg) {
+  if (!editingVm) return;
+  const tag = (tagArg || document.getElementById('snapName').value).trim();
+  if (!tag) return toast('Informe um nome para o snapshot.', 'warn');
+  if (op === 'restore' && !(await askConfirm(`Restaurar "${editingVm}" para o snapshot "${tag}"?`, true, 'Restaurar snapshot'))) return;
+  if (op === 'delete' && !(await askConfirm(`Excluir o snapshot "${tag}"?`, true, 'Excluir snapshot'))) return;
+  const r = await fetch('/api/vm/snapshot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ vm: editingVm, op, tag })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Erro no snapshot', 'err');
+  if (op === 'create') { document.getElementById('snapName').value = ''; toast(`Snapshot "${tag}" criado.`); }
+  else if (op === 'restore') toast(`Snapshot "${tag}" restaurado.`);
+  else toast(`Snapshot "${tag}" excluído.`, 'warn');
+  loadSnapshots(editingVm);
+}
+
+async function setBootVm(name) {
+  const r = await fetch('/api/autostart', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true, boot_vm: name })
+  });
+  if (!r.ok) { const d = await r.json(); return toast(d.error || 'Erro', 'err'); }
+  toast(`"${name}" definida como boot padrão.`);
+  refresh();
+}
+
+async function loadWifi(rescan = false) {
+  try {
+    const r = await fetch('/api/wifi' + (rescan ? '?rescan=1' : ''));
+    if (!r.ok) return;
+    const d = await r.json();
+    const st = document.getElementById('wifiStatusTxt');
+    const sel = document.getElementById('wifiSelect');
+    if (!d.available) {
+      if (st) st.textContent = d.error || 'nmcli indisponível';
+      if (sel) sel.innerHTML = '<option value="">NetworkManager não disponível</option>';
+      return;
+    }
+    if (st) st.textContent = d.active_ssid ? `Conectado em: ${d.active_ssid}` : 'Nenhuma rede Wi-Fi conectada';
+    const nets = d.networks || [];
+    if (sel) {
+      sel.innerHTML = nets.map(n =>
+        `<option value="${esc(n.ssid)}" ${n.active ? 'selected' : ''}>${esc(n.ssid)} (${n.signal}%${n.security ? ' · ' + esc(n.security) : ' · aberta'})</option>`
+      ).join('') || '<option value="">Nenhuma rede encontrada</option>';
+    }
+    if (rescan) toast(`${nets.length} rede(s) Wi-Fi encontrada(s).`);
+  } catch (e) { console.error(e); }
+}
+
+async function connectWifi() {
+  const ssid = document.getElementById('wifiSelect').value;
+  const password = document.getElementById('wifiPass').value;
+  if (!ssid) return toast('Selecione uma rede Wi-Fi.', 'warn');
+  const r = await fetch('/api/wifi/connect', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ssid, password })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao conectar no Wi-Fi', 'err');
+  document.getElementById('wifiPass').value = '';
+  toast(d.message || `Conectado em "${ssid}"!`);
+  loadWifi(false);
+}
+
+async function loadGpuIcds() {
+  const r = await fetch('/api/gpu-icd');
+  if (r.status === 401) return;
+  const d = await r.json();
+  const sel = document.getElementById('vkIcdSelect');
+  const opts = [{ path: 'auto', label: 'Automático (padrão do sistema)' }].concat(d.icds || []);
+  sel.innerHTML = opts.map(o =>
+    `<option value="${esc(o.path)}" ${o.path === d.selected ? 'selected' : ''}>${esc(o.label)}</option>`
+  ).join('');
+}
+
+async function saveGpuIcd() {
+  const icd = document.getElementById('vkIcdSelect').value;
+  const r = await fetch('/api/gpu-icd', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ icd })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Erro ao salvar GPU Vulkan', 'err');
+  toast(d.message || 'GPU Vulkan salva!');
+}
+
+async function doLogin() {
+  const pin = document.getElementById('loginPin').value;
+  const r = await fetch('/api/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin })
+  });
+  if (!r.ok) return toast('PIN incorreto.', 'err');
+  document.getElementById('loginPin').value = '';
+  document.getElementById('lockOverlay').classList.remove('open');
+  toast('Bem-vindo ao ReimsBox!');
+  refresh();
+  loadGpuIcds();
+}
+
+async function setPin() {
+  const pin = document.getElementById('newPinInput').value.trim();
+  if (pin.length < 4) return toast('Use pelo menos 4 caracteres.', 'warn');
+  const r = await fetch('/api/auth/set', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Erro ao salvar PIN', 'err');
+  document.getElementById('newPinInput').value = '';
+  toast('PIN ativado com sucesso!');
+  refresh();
+}
+
+async function clearPin() {
+  if (!(await askConfirm('Remover o PIN do painel web?', true, 'Remover PIN'))) return;
+  const r = await fetch('/api/auth/set', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin: '' })
+  });
+  if (r.ok) { toast('PIN removido.', 'warn'); refresh(); }
+}
+
+function closeEdit() {
+  editingVm = null;
+  document.getElementById('editBackdrop').classList.remove('open');
+}
+
+async function saveEdit() {
+  if (!editingVm) return;
+  const cpus = parseInt(document.getElementById('editCpus').value, 10);
+  const ram_gb = parseInt(document.getElementById('editRam').value, 10);
+  const resolution = document.getElementById('editRes').value.trim();
+  const borderless = document.getElementById('editBorderless').value === 'true';
+  const r = await fetch('/api/vm/update', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ vm: editingVm, cpus, ram_gb, resolution, borderless })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Erro ao salvar vm.toml', 'err');
+  toast('Configurações da VM salvas!');
+  closeEdit();
+  refresh();
+}
+
+async function ejectInstaller() {
+  if (!editingVm) return;
+  const r = await fetch('/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'eject', vm: editingVm })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao ejetar instalador', 'err');
+  toast('Ejetando instalador...');
+  closeEdit();
+  switchTab('logs');
+  refresh();
+}
+
+async function resizeDisk() {
+  if (!editingVm) return;
+  const add_gb = parseInt(document.getElementById('resizeGb').value, 10);
+  if (!add_gb || add_gb < 1) return toast('Informe um valor válido em GB.', 'warn');
+  if (!(await askConfirm(`Expandir o disco da VM "${editingVm}" em +${add_gb} GB?`, false, 'Expandir disco'))) return;
+  const r = await fetch('/api/vm/resize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ vm: editingVm, add_gb })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao expandir disco', 'err');
+  toast(d.message || 'Disco expandido!', 'ok', 5000);
+  closeEdit();
+  refresh();
+}
+
+let eqEnabled = false;
+let audioMuted = false;
+const EQ_PRESETS = {
+  flat: [0, 0, 0, 0, 0],
+  notebook: [5, 3, 1, 3, 4],
+  bass: [7, 4, 0, 1, 2],
+  voice: [-2, 1, 5, 4, 0],
+  cinema: [6, 2, -1, 3, 5]
+};
+
+function renderSpark(id, vals, maxVal = 100) {
+  const el = document.getElementById(id);
+  if (!el || !vals || vals.length < 2) { if (el) el.setAttribute('points', ''); return; }
+  const w = 320, h = 50, pad = 3;
+  const step = w / Math.max(1, vals.length - 1);
+  const pts = vals.map((v, i) => {
+    const clamped = Math.max(0, Math.min(maxVal, v));
+    const x = (i * step).toFixed(1);
+    const y = (h - pad - ((clamped / maxVal) * (h - pad * 2))).toFixed(1);
+    return `${x},${y}`;
+  }).join(' ');
+  el.setAttribute('points', pts);
+}
+
+async function setQuantum(q) {
+  const r = await fetch('/api/audio/latency', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ quantum: q })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao ajustar latência', 'err');
+  toast(d.message || `Latência quantum ${q} aplicada!`);
+  loadAudio();
+}
+
+function fmtDb(v) {
+  const n = parseInt(v, 10) || 0;
+  return (n > 0 ? '+' : '') + n + ' dB';
+}
+
+function applyPreset(name) {
+  const vals = EQ_PRESETS[name] || EQ_PRESETS.flat;
+  vals.forEach((v, i) => {
+    document.getElementById('eq' + i).value = v;
+    document.getElementById('eqDb' + i).textContent = fmtDb(v);
+  });
+  eqEnabled = name !== 'flat';
+  document.getElementById('eqToggle').classList.toggle('on', eqEnabled);
+}
+
+let micFxEnabled = false;
+let micMuted = false;
+
+function toggleEqUi() {
+  eqEnabled = !eqEnabled;
+  document.getElementById('eqToggle').classList.toggle('on', eqEnabled);
+}
+
+function toggleMicFxUi() {
+  micFxEnabled = !micFxEnabled;
+  document.getElementById('micFxToggle').classList.toggle('on', micFxEnabled);
+}
+
+function onMicEngineChange() {
+  const eng = document.getElementById('micEngineSelect').value;
+  document.getElementById('micWebrtcOpts').style.display = eng === 'webrtc' ? 'flex' : 'none';
+  document.getElementById('micLadspaBox').style.display = eng === 'rnnoise' ? 'block' : 'none';
+}
+
+async function loadAudio() {
+  try {
+    const r = await fetch('/api/audio');
+    const d = await r.json();
+    const pill = document.getElementById('audioStatusPill');
+    const txt = document.getElementById('audioStatusTxt');
+    if (!d.available) {
+      pill.className = 'status-pill err';
+      txt.textContent = d.error || 'pactl indisponível';
+    } else {
+      audioMuted = Boolean(d.muted);
+      pill.className = audioMuted ? 'status-pill warn' : 'status-pill ok';
+      txt.textContent = audioMuted ? 'Mutado' : 'Ativo';
+      document.getElementById('volRange').value = d.volume ?? 100;
+      document.getElementById('volVal').textContent = (d.volume ?? 100) + '%';
+    }
+    const sSel = document.getElementById('sinkSelect');
+    sSel.innerHTML = (d.sinks || []).map(s =>
+      `<option value="${esc(s.name)}" ${s.default ? 'selected' : ''}>${esc(s.label)}</option>`
+    ).join('') || '<option value="">Nenhuma saída</option>';
+
+    const pSel = document.getElementById('profileSelect');
+    pSel.innerHTML = (d.profiles || []).map(p =>
+      `<option value="${esc(p.card)}||${esc(p.name)}" ${p.active ? 'selected' : ''}>${esc(p.label)}</option>`
+    ).join('') || '<option value="">Nenhum perfil</option>';
+
+    const micPill = document.getElementById('micStatusPill');
+    const micTxt = document.getElementById('micStatusTxt');
+    if (!d.available) {
+      micPill.className = 'status-pill err';
+      micTxt.textContent = 'Indisponível';
+    } else if (!(d.sources || []).length) {
+      micPill.className = 'status-pill warn';
+      micTxt.textContent = 'Sem microfone';
+    } else {
+      micMuted = Boolean(d.mic_muted);
+      micPill.className = micMuted ? 'status-pill warn' : 'status-pill ok';
+      micTxt.textContent = micMuted ? 'Mutado' : 'Ativo';
+      document.getElementById('micVolRange').value = d.mic_volume ?? 100;
+      document.getElementById('micVolVal').textContent = (d.mic_volume ?? 100) + '%';
+    }
+    const srcSel = document.getElementById('sourceSelect');
+    srcSel.innerHTML = (d.sources || []).map(s =>
+      `<option value="${esc(s.name)}" ${s.default ? 'selected' : ''}>${esc(s.label)}</option>`
+    ).join('') || '<option value="">Nenhum microfone</option>';
+
+    const plugins = d.plugins || { ladspa: [], lv2: [], vst: [], vst3: [], rnnoise_path: '' };
+    const ladspaSel = document.getElementById('micLadspaSelect');
+    const ladspaList = plugins.ladspa || [];
+    ladspaSel.innerHTML = ladspaList.map(p =>
+      `<option value="${esc(p.path)}">${esc(p.name)}</option>`
+    ).join('') || '<option value="">Nenhum plugin LADSPA encontrado</option>';
+
+    if (d.mic) {
+      micFxEnabled = Boolean(d.mic.enabled);
+      document.getElementById('micFxToggle').classList.toggle('on', micFxEnabled);
+      document.getElementById('micEngineSelect').value = d.mic.engine || 'webrtc';
+      document.getElementById('micNoiseChk').checked = d.mic.noise !== false;
+      document.getElementById('micAecChk').checked = Boolean(d.mic.aec);
+      document.getElementById('micAgcChk').checked = Boolean(d.mic.agc);
+      if (d.mic.ladspa_path) ladspaSel.value = d.mic.ladspa_path;
+      else if (plugins.rnnoise_path) ladspaSel.value = plugins.rnnoise_path;
+      onMicEngineChange();
+    }
+
+    const totalPlugins = (plugins.ladspa || []).length + (plugins.lv2 || []).length + (plugins.vst || []).length + (plugins.vst3 || []).length;
+    document.getElementById('pluginTotalBadge').textContent = String(totalPlugins);
+    const parts = [];
+    if ((plugins.ladspa || []).length) parts.push(`<strong>LADSPA (${plugins.ladspa.length}):</strong> ${plugins.ladspa.slice(0, 6).map(x => esc(x.name)).join(', ')}${plugins.ladspa.length > 6 ? ' ...' : ''}`);
+    if ((plugins.lv2 || []).length) parts.push(`<strong>LV2 (${plugins.lv2.length}):</strong> ${plugins.lv2.slice(0, 6).map(x => esc(x.name)).join(', ')}${plugins.lv2.length > 6 ? ' ...' : ''}`);
+    if ((plugins.vst || []).length) parts.push(`<strong>VST (${plugins.vst.length}):</strong> ${plugins.vst.slice(0, 6).map(x => esc(x.name)).join(', ')}${plugins.vst.length > 6 ? ' ...' : ''}`);
+    if ((plugins.vst3 || []).length) parts.push(`<strong>VST3 (${plugins.vst3.length}):</strong> ${plugins.vst3.slice(0, 6).map(x => esc(x.name)).join(', ')}${plugins.vst3.length > 6 ? ' ...' : ''}`);
+    document.getElementById('pluginSummary').innerHTML = parts.length
+      ? parts.join('<br>')
+      : 'Nenhum plugin LADSPA, LV2, VST ou VST3 encontrado nas pastas padrão (<code>/usr/lib/ladspa</code>, <code>~/.lv2</code>, <code>~/.vst</code>, <code>~/.vst3</code>).';
+
+    if (d.eq) {
+      eqEnabled = Boolean(d.eq.enabled);
+      document.getElementById('eqToggle').classList.toggle('on', eqEnabled);
+      (d.eq.gains || [0,0,0,0,0]).forEach((v, i) => {
+        document.getElementById('eq' + i).value = v;
+        document.getElementById('eqDb' + i).textContent = fmtDb(v);
+      });
+    }
+    customPresets = d.custom_presets || {};
+    renderPresets();
+    const curQ = d.quantum || 256;
+    document.querySelectorAll('#quantumBtns button').forEach(b => {
+      b.classList.toggle('mint', parseInt(b.dataset.q, 10) === curQ);
+    });
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function setMicVolume() {
+  const volume = parseInt(document.getElementById('micVolRange').value, 10) || 0;
+  await fetch('/api/audio/mic/volume', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ volume })
+  });
+  loadAudio();
+}
+
+async function toggleMicMute() {
+  await fetch('/api/audio/mic/volume', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ toggle_mute: true })
+  });
+  loadAudio();
+}
+
+async function applySource() {
+  const source = document.getElementById('sourceSelect').value;
+  if (!source) return;
+  const r = await fetch('/api/audio/source', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source })
+  });
+  const d = await r.json();
+  if (!r.ok) toast(d.error || 'Falha ao trocar microfone', 'err');
+  else toast('Microfone padrão alterado.');
+  loadAudio();
+}
+
+async function saveMicFx() {
+  const payload = {
+    enabled: micFxEnabled,
+    engine: document.getElementById('micEngineSelect').value,
+    noise: document.getElementById('micNoiseChk').checked,
+    aec: document.getElementById('micAecChk').checked,
+    agc: document.getElementById('micAgcChk').checked,
+    ladspa_path: document.getElementById('micLadspaSelect').value,
+  };
+  const r = await fetch('/api/audio/mic/fx', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao aplicar filtro de microfone', 'err');
+  toast(d.message || 'Filtro de microfone aplicado!');
+  setTimeout(loadAudio, 1200);
+}
+
+async function setVolume() {
+  const volume = parseInt(document.getElementById('volRange').value, 10) || 0;
+  await fetch('/api/audio/volume', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ volume })
+  });
+  loadAudio();
+}
+
+async function toggleMute() {
+  await fetch('/api/audio/volume', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ toggle_mute: true })
+  });
+  loadAudio();
+}
+
+async function testSound() {
+  const r = await fetch('/api/audio/test', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({})
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao testar áudio', 'err');
+  toast(d.message || 'Som de teste enviado!');
+}
+
+async function applySink() {
+  const sink = document.getElementById('sinkSelect').value;
+  if (!sink) return;
+  const r = await fetch('/api/audio/sink', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sink })
+  });
+  const d = await r.json();
+  if (!r.ok) toast(d.error || 'Falha ao trocar saída', 'err');
+  else toast('Saída de áudio alterada.');
+  loadAudio();
+}
+
+async function applyProfile() {
+  const raw = document.getElementById('profileSelect').value;
+  if (!raw || !raw.includes('||')) return;
+  const [card, profile] = raw.split('||');
+  const r = await fetch('/api/audio/profile', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ card, profile })
+  });
+  const d = await r.json();
+  if (!r.ok) toast(d.error || 'Falha ao trocar perfil', 'err');
+  else toast('Perfil de áudio aplicado.');
+  loadAudio();
+}
+
+async function saveEq() {
+  const gains = [0,1,2,3,4].map(i => parseInt(document.getElementById('eq' + i).value, 10) || 0);
+  const r = await fetch('/api/audio/eq', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: eqEnabled, gains })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao aplicar EQ', 'err');
+  toast(d.message || 'Equalização aplicada!');
+  setTimeout(loadAudio, 1200);
+}
+
+let customPresets = {};
+function renderPresets() {
+  const row = document.getElementById('presetRow');
+  const builtins = [
+    ['flat', 'Flat'], ['notebook', 'Notebook'], ['bass', 'Graves'], ['voice', 'Voz'], ['cinema', 'Cinema']
+  ].map(([k, lbl]) => `<button class="btn sm" onclick="applyPreset('${k}')">${lbl}</button>`);
+  const customs = Object.entries(customPresets).map(([name, vals]) =>
+    `<span class="preset-chip" onclick="applyCustomPreset('${esc(name)}')">${esc(name)}<span class="del-x" onclick="event.stopPropagation();deleteCustomPreset('${esc(name)}')">×</span></span>`
+  );
+  row.innerHTML = builtins.concat(customs).join('');
+}
+
+function applyCustomPreset(name) {
+  const vals = customPresets[name];
+  if (!vals) return;
+  vals.forEach((v, i) => {
+    document.getElementById('eq' + i).value = v;
+    document.getElementById('eqDb' + i).textContent = fmtDb(v);
+  });
+  eqEnabled = true;
+  document.getElementById('eqToggle').classList.toggle('on', true);
+}
+
+async function saveCustomPreset() {
+  const name = document.getElementById('customPresetName').value.trim();
+  if (!name) return toast('Informe um nome para o preset.', 'warn');
+  const gains = [0,1,2,3,4].map(i => parseInt(document.getElementById('eq' + i).value, 10) || 0);
+  const r = await fetch('/api/audio/eq/preset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ op: 'save', name, gains })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Erro ao salvar preset', 'err');
+  customPresets = d.presets || {};
+  document.getElementById('customPresetName').value = '';
+  renderPresets();
+  toast(`Preset "${name}" salvo!`);
+}
+
+async function deleteCustomPreset(name) {
+  const r = await fetch('/api/audio/eq/preset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ op: 'delete', name })
+  });
+  const d = await r.json();
+  if (r.ok) { customPresets = d.presets || {}; renderPresets(); }
+}
+
+function renderLaptopCard(bat, th) {
+  const hasBat = bat && bat.present;
+  const hasTh = th && ((th.choices && th.choices.length) || th.fan_rpm !== null);
+  const wrapChip = document.getElementById('chipBatWrap');
+  wrapChip.style.display = hasBat ? 'inline-flex' : 'none';
+  if (hasBat) {
+    document.getElementById('chipBat').textContent = `${bat.pct}%${bat.ac_online ? ' ⚡' : ''}`;
+  }
+
+  const card = document.getElementById('laptopCard');
+  card.style.display = (hasBat || hasTh) ? 'block' : 'none';
+  if (!hasBat && !hasTh) return;
+
+  const batSec = document.getElementById('batSection');
+  batSec.style.display = hasBat ? 'block' : 'none';
+  if (hasBat) {
+    document.getElementById('batPctTxt').textContent = `${bat.pct}%`;
+    document.getElementById('batHealth').textContent = bat.health_pct ? `Saúde ${bat.health_pct}%` : '';
+    const pill = document.getElementById('batPill');
+    const stTxt = document.getElementById('batStatusTxt');
+    const stMap = {
+      'Charging': 'Carregando',
+      'Discharging': 'Na bateria',
+      'Full': 'Completa',
+      'Not charging': 'Tomada'
+    };
+    stTxt.textContent = stMap[bat.status] || bat.status || (bat.ac_online ? 'Tomada' : 'Bateria');
+    pill.className = bat.pct <= 20 && !bat.ac_online ? 'status-pill err' : (bat.ac_online ? 'status-pill ok' : 'status-pill warn');
+    const stripe = document.getElementById('batStripe');
+    stripe.style.width = bat.pct + '%';
+    stripe.className = 'stripe-fill ' + (bat.pct <= 20 ? 'coral' : (bat.pct <= 45 ? '' : 'mint'));
+    const limBox = document.getElementById('batLimitBox');
+    limBox.style.display = bat.charge_limit !== null ? 'block' : 'none';
+    if (bat.charge_limit !== null) {
+      document.getElementById('laptopSub').textContent = `Limite atual: ${bat.charge_limit}%`;
+    }
+  }
+
+  const rpmTxt = document.getElementById('fanRpmTxt');
+  rpmTxt.textContent = (th && th.fan_rpm !== null) ? `${th.fan_rpm} RPM` : 'Controle automático (EC)';
+  const pBtns = document.getElementById('profileBtns');
+  const note = document.getElementById('thermalNote');
+  const noteTxt = document.getElementById('thermalNoteTxt');
+  const lblMap = {
+    'low-power': 'Silencioso',
+    'quiet': 'Silencioso',
+    'balanced': 'Balanceado',
+    'balanced-performance': 'Bal. Perf.',
+    'performance': 'Performance'
+  };
+  if (th && th.choices && th.choices.length) {
+    pBtns.innerHTML = th.choices.map(ch =>
+      `<button class="btn sm ${ch === th.profile ? 'mint' : ''}" onclick="setThermalProfile('${esc(ch)}')">${esc(lblMap[ch] || ch)}</button>`
+    ).join('');
+    note.style.display = 'none';
+  } else {
+    pBtns.innerHTML = '';
+    note.style.display = 'flex';
+    noteTxt.innerHTML = 'A BIOS deste equipamento não expõe controle direto da ventoinha via <code>platform_profile</code>. Rode <code>scripts/enable-laptop-controls.sh</code> para verificar/liberar.';
+  }
+}
+
+async function setThermalProfile(profile) {
+  const r = await fetch('/api/power/profile', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao mudar perfil térmico', 'err');
+  toast(`Perfil térmico: ${profile}`);
+  refresh();
+}
+
+async function setBatLimit(limit) {
+  const r = await fetch('/api/battery/limit', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ limit })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao definir limite de carga', 'err');
+  toast(`Limite de carga definido para ${limit}%.`);
+  refresh();
+}
+
+let autostartEnabled = false;
+let autoCliEnabled = false;
+let bootVmName = 'mac';
+async function toggleAutostart() {
+  const target = !autostartEnabled;
+  const r = await fetch('/api/autostart', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: target })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao alterar autostart', 'err');
+  toast(target ? 'Autostart ativado.' : 'Autostart desativado.', target ? 'ok' : 'warn');
+  refresh();
+}
+
+async function toggleAutoCli() {
+  const target = !autoCliEnabled;
+  const r = await fetch('/api/auto-cli', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: target })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao alterar auto-CLI', 'err');
+  toast(target ? 'Auto-CLI ativada.' : 'Auto-CLI desativada.', target ? 'ok' : 'warn');
+  refresh();
+}
+
+async function hostPower(mode) {
+  const label = mode === 'poweroff' ? 'DESLIGAR' : 'REINICIAR';
+  if (!(await askConfirm(`Tem certeza que deseja ${label} o host Debian?`, true, 'Energia do host'))) return;
+  const r = await fetch('/api/host/power', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha no comando de energia', 'err');
+  toast(d.message || 'Comando enviado.', 'warn', 5000);
+}
+
+const IS_KIOSK = new URLSearchParams(location.search).get('kiosk') === '1';
+if (IS_KIOSK) {
+  const kb = document.getElementById('kioskExitBtn');
+  if (kb) kb.style.display = 'inline-flex';
+}
+
+async function setBootMode(mode) {
+  const r = await fetch('/api/boot-mode', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Erro ao salvar modo de boot', 'err');
+  toast(`Modo de boot alterado para: ${mode}`);
+  refresh();
+}
+
+async function runVmAction(action, vm) {
+  if (action === 'start' && IS_KIOSK) {
+    toast(`Abrindo "${vm}" em tela cheia...`);
+    setTimeout(() => { window.location.href = `reimsbox://launch-vm/${encodeURIComponent(vm)}`; }, 150);
+    return;
+  }
+  const r = await fetch('/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, vm })
+  });
+  const d = await r.json();
+  if (!r.ok) toast(d.error || 'Falha', 'err');
+  else toast(action === 'start' ? `Iniciando "${vm}"...` : `Parando "${vm}"...`);
+  refresh();
+}
+
+async function runAction(action) {
+  const r = await fetch('/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action })
+  });
+  const d = await r.json();
+  if (!r.ok) toast(d.error || 'Falha', 'err');
+  else toast(`Executando ${action}...`);
+  refresh();
+}
+
+async function createVm() {
+  const vm = document.getElementById('vmName').value.trim() || 'mac';
+  const cpus = parseInt(document.getElementById('cpus').value, 10) || 6;
+  const ram_gb = parseInt(document.getElementById('ramGb').value, 10) || 10;
+  const disk_gb = parseInt(document.getElementById('diskGb').value, 10) || 80;
+  const r = await fetch('/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'create', vm, macos: selectedOs, cpus, ram_gb, disk_gb })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao criar VM', 'err');
+  toast(`Criando VM "${vm}" (${selectedOs})...`);
+  switchTab('logs');
+  refresh();
+}
+
+async function refresh() {
+  try {
+    const r = await fetch('/api/status');
+    if (r.status === 401) {
+      document.getElementById('lockOverlay').classList.add('open');
+      return;
+    }
+    document.getElementById('lockOverlay').classList.remove('open');
+    const d = await r.json();
+
+    lastVms = d.vms || [];
+    bootVmName = d.boot_vm || 'mac';
+    const pinOn = Boolean(d.pin_enabled);
+    document.getElementById('pinStatusTxt').textContent = pinOn ? 'PIN ativado (protegido)' : 'Sem PIN configurado';
+    document.getElementById('removePinBtn').style.display = pinOn ? 'inline-flex' : 'none';
+    if (d.temps && d.temps.summary) {
+      document.getElementById('chipTemp').textContent = d.temps.summary;
+    }
+    if (d.health) {
+      document.getElementById('healthRow').innerHTML = d.health.map(h =>
+        `<span class="status-pill ${h.ok ? 'ok' : 'err'}" style="padding:4px 10px;font-size:.73rem"><span class="dot"></span>${esc(h.label)}</span>`
+      ).join('');
+    }
+    if (d.history) {
+      renderSpark('sparkCpu', d.history.cpu, 100);
+      renderSpark('sparkRam', d.history.ram, 100);
+      renderSpark('sparkTemp', d.history.temp, 105);
+    }
+    renderLaptopCard(d.battery, d.thermal);
+    const runningCnt = lastVms.filter(v => v.running).length;
+    const stoppedCnt = lastVms.length - runningCnt;
+
+    document.getElementById('cntAll').textContent = lastVms.length;
+    document.getElementById('cntRun').textContent = runningCnt;
+    document.getElementById('cntStop').textContent = stoppedCnt;
+    document.getElementById('chipActive').textContent = `${runningCnt}/${lastVms.length}`;
+    document.getElementById('chipRam').textContent = `${d.ram.pct}%`;
+    document.getElementById('chipDisk').textContent = `${d.disk.pct}%`;
+    document.getElementById('chipKernel').textContent = String(d.kernel).split('-')[0];
+    document.getElementById('chipEngine').textContent = d.reims_available ? 'reims-ctl' : 'ausente';
+    document.getElementById('chipEngineDot').style.background = d.reims_available ? 'var(--mint)' : 'var(--coral)';
+    document.getElementById('sideDot').className = d.reims_available ? 'engine-dot ok' : 'engine-dot err';
+    const sLbl = document.getElementById('sideStatusLbl');
+    if (sLbl) sLbl.textContent = d.reims_available ? 'reims-ctl pronto' : 'reims-ctl ausente';
+
+    document.getElementById('heroHost').textContent = d.hostname;
+    document.getElementById('heroGpu').textContent = `${d.gpu_name || 'GPU N/D'} · ${d.cpu_count} threads`;
+    autostartEnabled = Boolean(d.autostart);
+    autoCliEnabled = Boolean(d.auto_cli);
+    document.getElementById('autostartToggle').classList.toggle('on', autostartEnabled);
+    document.getElementById('autoCliToggle').classList.toggle('on', autoCliEnabled);
+    const curBm = d.boot_mode || 'cli';
+    document.querySelectorAll('#bootModeBtns button').forEach(b => {
+      b.classList.toggle('mint', b.dataset.bm === curBm);
+    });
+    if (d.recommendation) {
+      document.getElementById('hwTip').innerHTML =
+        `<strong>Recomendado para este hardware:</strong> ${esc(d.recommendation.cpus)} CPUs · ${esc(d.recommendation.ram_gb)} GB RAM · ${esc(d.recommendation.os_note)}`;
+    }
+
+    // RAM striped bar
+    document.getElementById('ramMeta').textContent = `${d.ram.used_gb} / ${d.ram.total_gb} GB`;
+    document.getElementById('ramPctText').textContent = `${d.ram.pct}%`;
+    document.getElementById('ramFreeText').textContent = `${d.ram.free_gb} GB livres`;
+    document.getElementById('loadText').textContent = `Load: ${d.load_avg}`;
+    const stripe = document.getElementById('ramStripe');
+    stripe.style.width = d.ram.pct + '%';
+    stripe.className = 'stripe-fill' + (d.ram.pct >= 85 ? ' coral' : (d.ram.pct < 55 ? ' mint' : ''));
+
+    // CPU arc gauge (based on 1-min load / cpu_count)
+    const load1 = parseFloat(String(d.load_avg).split('/')[0]) || 0;
+    const cpuPct = Math.min(100, Math.round((load1 / Math.max(1, d.cpu_count)) * 100));
+    document.getElementById('cpuArc').style.strokeDashoffset = String(235 - (235 * cpuPct / 100));
+    const angle = -112 + (224 * cpuPct / 100);
+    document.getElementById('cpuNeedle').setAttribute('transform', `rotate(${angle} 80 86)`);
+    document.getElementById('cpuGaugeVal').textContent = `${cpuPct}%`;
+    const cpuBadge = document.getElementById('cpuBadge');
+    if (cpuPct >= 80) { cpuBadge.className = 'mini-badge err'; cpuBadge.textContent = 'Alto'; }
+    else if (cpuPct >= 50) { cpuBadge.className = 'mini-badge'; cpuBadge.textContent = 'Médio'; }
+    else { cpuBadge.className = 'mini-badge ok'; cpuBadge.textContent = 'OK'; }
+
+    // Liquid disk gauge
+    document.getElementById('liquidFill').style.height = Math.max(10, Math.min(92, d.disk.pct)) + '%';
+    document.getElementById('diskFreeNum').textContent = `${d.disk.free_gb} GB`;
+    document.getElementById('diskTotalSub').textContent = `de ${d.disk.total_gb} GB`;
+    const dBadge = document.getElementById('diskBadge');
+    dBadge.textContent = `${d.disk.pct}%`;
+    dBadge.className = d.disk.pct >= 85 ? 'mini-badge err' : (d.disk.pct < 60 ? 'mini-badge ok' : 'mini-badge');
+    const lowBox = document.getElementById('lowDiskAlert');
+    if (d.disk.free_gb > 0 && d.disk.free_gb < 20) {
+      lowBox.style.display = 'flex';
+      document.getElementById('lowDiskTxt').innerHTML = `<strong>Pouco espaço em disco:</strong> apenas ${d.disk.free_gb} GB livres. Considere remover snapshots antigos.`;
+    } else {
+      lowBox.style.display = 'none';
+    }
+
+    if (!slidersInit && d.cpu_count) {
+      slidersInit = true;
+      const cEl = document.getElementById('cpus');
+      const rEl = document.getElementById('ramGb');
+      cEl.max = Math.max(2, d.cpu_count);
+      const recC = Math.min(6, Math.max(2, Math.floor(d.cpu_count / 2)));
+      cEl.value = recC;
+      document.getElementById('cpusVal').textContent = recC + ' CPUs';
+
+      rEl.max = Math.max(4, Math.floor(d.ram.total_gb));
+      const recR = Math.min(12, Math.max(4, Math.floor(d.ram.total_gb * 0.65)));
+      rEl.value = recR;
+      document.getElementById('ramVal').textContent = recR + ' GB';
+    }
+
+    renderAllVms();
+    const obCard = document.getElementById('onboardingCard');
+    if (obCard) obCard.style.display = lastVms.length === 0 ? 'block' : 'none';
+    document.getElementById('vmRaw').textContent = d.vm_list || 'Nenhuma VM listada.';
+    document.getElementById('logOut').textContent = d.log || 'Nenhum log ainda.';
+
+    const pill = document.getElementById('taskBadge');
+    const txt = document.getElementById('taskText');
+    if (d.task.running) {
+      pill.className = 'status-pill warn';
+      txt.textContent = d.task.name;
+    } else if (d.task.exit_code === 0) {
+      pill.className = 'status-pill ok';
+      txt.textContent = `OK: ${d.task.name}`;
+    } else if (d.task.exit_code !== null) {
+      pill.className = 'status-pill err';
+      txt.textContent = `Erro (${d.task.exit_code})`;
+    } else {
+      pill.className = 'status-pill';
+      txt.textContent = 'Ocioso';
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+let updateNotified = false;
+async function checkUpdate(force = false) {
+  try {
+    const r = await fetch('/api/system/update-check' + (force ? '?force=1' : ''));
+    if (!r.ok) return;
+    const d = await r.json();
+    const verEl = document.getElementById('sysVersionTxt');
+    const updBadge = document.getElementById('updBadge');
+    if (verEl) {
+      verEl.textContent = d.is_git
+        ? `Commit ${d.current}` + (d.available ? ` · ${d.behind} atualização(ões) disponível(is)` : ' · Atualizado')
+        : 'Instalação manual (clone via Git para atualizar pelo painel)';
+    }
+    if (updBadge) updBadge.style.display = d.available ? 'inline-flex' : 'none';
+    if (d.available && (!updateNotified || force)) {
+      updateNotified = true;
+      toast(`Atualização disponível (${d.behind} commit${d.behind > 1 ? 's' : ''}): ${d.latest_msg || 'nova versão'}`, 'warn', 6500);
+    } else if (force && d.is_git && !d.available) {
+      toast('ReimsBox já está na última versão!');
+    }
+  } catch (e) { console.error(e); }
+}
+
+async function runReimsUpdate(withReims = false) {
+  if (withReims && !(await askConfirm('Atualizar também o reims-ctl (pode recompilar o QEMU e levar alguns minutos)?', false, 'Atualizar reims-ctl'))) return;
+  const r = await fetch('/api/system/update', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ with_reims: withReims })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao iniciar atualização', 'err');
+  toast(d.message || 'Atualizando ReimsBox...', 'warn', 6000);
+  setTimeout(() => location.reload(), 5500);
+}
+
+refresh();
+loadGpuIcds();
+checkUpdate(false);
+startTimer();

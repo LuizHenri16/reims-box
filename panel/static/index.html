@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#141517">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ReimsBox">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <title>ReimsBox</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="rail" aria-label="Navegação">
+      <div class="rail-head">
+        <div class="logo" title="ReimsBox">
+          <svg viewBox="0 0 24 24" fill="currentColor" width="26" height="26">
+            <path d="M10.5 3h3v7.5H21v3h-7.5V21h-3v-7.5H3v-3h7.5V3z" rx="2"/>
+          </svg>
+        </div>
+        <span class="rail-brand">ReimsBox</span>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-btn active" data-tab="overview" onclick="switchTab('overview')" title="Visão Geral">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+          <span class="lbl">Início</span>
+        </button>
+        <button class="nav-btn" data-tab="vms" onclick="switchTab('vms')" title="Máquinas Virtuais">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="12" rx="2"/><path d="M6 20h12M12 16v4"/></svg>
+          <span class="lbl">VMs</span>
+        </button>
+        <button class="nav-btn" data-tab="audio" onclick="switchTab('audio'); loadAudio()" title="Áudio & Equalizador">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+          <span class="lbl">Áudio</span>
+        </button>
+        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); checkUpdate(false); loadWifi(false)" title="Sistema & Atualizações">
+          <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span class="lbl">Sistema</span>
+        </button>
+        <button class="nav-btn" data-tab="logs" onclick="switchTab('logs')" title="Diagnóstico & Logs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+          <span class="lbl">Logs</span>
+        </button>
+      </nav>
+
+      <div class="rail-bottom">
+        <span id="sideDot" class="engine-dot ok" title="Status do reims-ctl"></span>
+        <span class="rail-status-lbl" id="sideStatusLbl">reims-ctl</span>
+      </div>
+    </aside>
+
+    <main>
+      <!-- Top KPI pill strip -->
+      <div class="chip-strip">
+        <span class="stat-chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="12" rx="2"/><path d="M8 20h8"/></svg>
+          Ativas <strong id="chipActive">0/0</strong>
+        </span>
+        <span class="stat-chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          RAM <strong id="chipRam">-%</strong>
+        </span>
+        <span class="stat-chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          Disco <strong id="chipDisk">-%</strong>
+        </span>
+        <span class="stat-chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          Kernel <strong id="chipKernel">-</strong>
+        </span>
+        <span class="stat-chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+          Temp <strong id="chipTemp">-</strong>
+        </span>
+        <span class="stat-chip" id="chipBatWrap" style="display:none">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/></svg>
+          Bateria <strong id="chipBat">-</strong>
+        </span>
+        <span class="stat-chip right">
+          <span class="dot" id="chipEngineDot" style="background:var(--mint)"></span>
+          <strong id="chipEngine">reims-ctl</strong>
+        </span>
+      </div>
+
+      <!-- Page header -->
+      <header class="header">
+        <div>
+          <h1 id="pageTitle">ReimsBox</h1>
+          <p id="pageSub">Visão em tempo real · Debian 13 + KVM + Vulkan</p>
+        </div>
+        <span id="updBadge" class="status-pill warn" style="display:none;cursor:pointer" onclick="switchTab('system'); checkUpdate(false)" title="Atualização disponível"><span class="dot"></span>Atualização</span>
+        <button id="kioskExitBtn" class="btn sm" style="display:none" onclick="window.location.href='reimsbox://exit'" title="Voltar ao terminal (Ctrl+Q)">Terminal</button>
+        <span id="taskBadge" class="status-pill"><span id="taskDot" class="dot"></span><span id="taskText">Ocioso</span></span>
+      </header>
+
+      <!-- Filter pill bar & Auto-refresh switch -->
+      <div class="toolbar">
+        <div class="seg-bar" role="tablist">
+          <button class="seg-btn active" data-filter="all" onclick="setFilter('all')">Todas <span class="cnt" id="cntAll">0</span></button>
+          <button class="seg-btn" data-filter="running" onclick="setFilter('running')">Rodando <span class="cnt" id="cntRun">0</span></button>
+          <button class="seg-btn" data-filter="stopped" onclick="setFilter('stopped')">Paradas <span class="cnt" id="cntStop">0</span></button>
+        </div>
+
+        <div class="toggle-wrap on" id="autoToggle" onclick="toggleAuto()">
+          <span>Auto-atualizar</span>
+          <span class="switch"></span>
+        </div>
+      </div>
+
+      <!-- VISAO GERAL -->
+      <section id="tab-overview" class="section active">
+        <div id="onboardingCard" class="card" style="display:none;margin-bottom:16px;border-color:rgba(233,245,157,.35)">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Bem-vindo ao ReimsBox</h2>
+              <p class="card-sub">Configure sua primeira máquina virtual macOS sem precisar de terminal</p>
+            </div>
+            <span class="status-pill warn"><span class="dot"></span>Primeiro uso</span>
+          </div>
+          <div class="btn-row" style="flex-wrap:wrap;gap:10px">
+            <button class="btn sm" onclick="switchTab('system'); loadWifi(true)">1. Conectar Wi-Fi</button>
+            <button class="btn primary sm" onclick="switchTab('create')">2. Criar VM macOS</button>
+            <button class="btn sm" onclick="switchTab('system')">3. Configurar Boot</button>
+          </div>
+        </div>
+        <div class="dash-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title" id="heroHost">reims-book</h2>
+                <p class="card-sub" id="heroGpu">Verificando GPU Vulkan...</p>
+              </div>
+              <span class="status-pill ok" id="heroPill"><span class="dot"></span>Pronto</span>
+            </div>
+
+            <div class="progress-well">
+              <div class="progress-row">
+                <span>Memória RAM <span class="meta" id="ramMeta">-</span></span>
+                <strong id="ramPctText">0%</strong>
+              </div>
+              <div class="stripe-track">
+                <div class="stripe-fill" id="ramStripe"></div>
+              </div>
+              <div class="progress-row" style="margin:10px 0 0;font-size:.79rem;color:var(--muted)">
+                <span id="ramFreeText">- livres</span>
+                <span id="loadText">Load: -</span>
+              </div>
+            </div>
+
+            <div class="gauges">
+              <div class="gauge-card">
+                <div class="gauge-top">
+                  <span class="gauge-label">Carga CPU</span>
+                  <span class="mini-badge ok" id="cpuBadge">OK</span>
+                </div>
+                <svg class="gauge-svg" viewBox="0 0 160 120">
+                  <defs>
+                    <linearGradient id="arcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#86efac"/>
+                      <stop offset="55%" stop-color="#f0a94c"/>
+                      <stop offset="100%" stop-color="#f0837b"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M 22 98 A 58 58 0 1 1 138 98" fill="none" stroke="url(#arcGrad)" stroke-width="10" stroke-linecap="round" opacity=".2"/>
+                  <path id="cpuArc" d="M 22 98 A 58 58 0 1 1 138 98" fill="none" stroke="url(#arcGrad)" stroke-width="10" stroke-linecap="round" stroke-dasharray="235" stroke-dashoffset="235"/>
+                  <g id="cpuNeedle" transform="rotate(-112 80 86)">
+                    <line x1="80" y1="86" x2="80" y2="38" stroke="#e9f59d" stroke-width="3" stroke-linecap="round"/>
+                  </g>
+                  <circle cx="80" cy="86" r="5" fill="#f3f4f6"/>
+                </svg>
+                <div class="gauge-val" id="cpuGaugeVal">0%</div>
+              </div>
+
+              <div class="gauge-card">
+                <div class="gauge-top">
+                  <span class="gauge-label">Disco (HOME)</span>
+                  <span class="mini-badge" id="diskBadge">0%</span>
+                </div>
+                <div class="liquid-wrap">
+                  <div class="liquid-fill" id="liquidFill"></div>
+                  <div class="liquid-center">
+                    <div class="liquid-num" id="diskFreeNum">-</div>
+                    <div class="liquid-sub" id="diskTotalSub">livres</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="healthRow" class="btn-row" style="margin-bottom:14px;gap:6px"></div>
+
+            <div class="progress-well" style="margin-bottom:14px">
+              <div class="progress-row" style="margin-bottom:8px">
+                <span style="font-size:.82rem;color:var(--text-2)">Histórico ao vivo</span>
+                <span class="meta" style="font-size:.73rem"><span style="color:var(--mint)">● CPU</span> · <span style="color:var(--amber)">● RAM</span> · <span style="color:var(--coral)">● Temp</span></span>
+              </div>
+              <svg id="sparkSvg" viewBox="0 0 320 56" width="100%" height="56" style="display:block">
+                <polyline id="sparkRam" fill="none" stroke="#f0a94c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points=""/>
+                <polyline id="sparkCpu" fill="none" stroke="#86efac" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points=""/>
+                <polyline id="sparkTemp" fill="none" stroke="#f0837b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 3" points=""/>
+              </svg>
+            </div>
+
+            <div id="lowDiskAlert" class="callout" style="display:none;margin-bottom:12px;background:var(--coral-bg);border-color:var(--coral-bd);color:#fecaca">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--coral)"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <div id="lowDiskTxt"><strong>Pouco espaço livre!</strong></div>
+            </div>
+            <div class="callout">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <div id="hwTip"><strong>Recomendação automática:</strong> analisando CPU, RAM e GPU...</div>
+            </div>
+          </div>
+
+          <div style="display:grid;gap:16px">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Suas VMs</h2>
+                  <p class="card-sub">Toque para iniciar, parar ou editar</p>
+                </div>
+                <button class="btn primary sm" onclick="switchTab('create')">+ Nova</button>
+              </div>
+              <div id="overviewVms" class="vm-grid" style="grid-template-columns:1fr"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head" style="margin-bottom:12px">
+                <h2 class="card-title">Ações rápidas</h2>
+                <div class="btn-row" style="gap:12px">
+                  <div class="toggle-wrap" id="autostartToggle" onclick="toggleAutostart()" title="Iniciar macOS ao ligar">
+                    <span>Autostart</span>
+                    <span class="switch"></span>
+                  </div>
+                  <div class="toggle-wrap" id="autoCliToggle" onclick="toggleAutoCli()" title="Abrir CLI reimsbox ao cancelar autoboot">
+                    <span>Auto-CLI</span>
+                    <span class="switch"></span>
+                  </div>
+                </div>
+              </div>
+              <div class="btn-row" style="margin-bottom:10px">
+                <button class="btn sm" onclick="runAction('doctor'); switchTab('logs')">Doctor</button>
+                <button class="btn sm" onclick="runAction('vulkan'); switchTab('logs')">Vulkan</button>
+                <button class="btn sm" onclick="refresh()">Atualizar</button>
+              </div>
+              <div class="btn-row">
+                <button class="btn sm" onclick="hostPower('reboot')">Reiniciar host</button>
+                <button class="btn danger sm" onclick="hostPower('poweroff')">Desligar host</button>
+              </div>
+            </div>
+
+            <div class="card" id="laptopCard" style="display:none">
+              <div class="card-head" style="margin-bottom:12px">
+                <div>
+                  <h2 class="card-title">Bateria &amp; Térmico</h2>
+                  <p class="card-sub" id="laptopSub">Monitoramento do notebook</p>
+                </div>
+                <span class="status-pill" id="batPill"><span class="dot"></span><span id="batStatusTxt">-</span></span>
+              </div>
+
+              <div id="batSection" style="display:none;margin-bottom:14px">
+                <div class="progress-well" style="margin-bottom:10px">
+                  <div class="progress-row">
+                    <span>Carga da Bateria <span class="meta" id="batHealth">-</span></span>
+                    <strong id="batPctTxt">-</strong>
+                  </div>
+                  <div class="stripe-track">
+                    <div class="stripe-fill mint" id="batStripe"></div>
+                  </div>
+                </div>
+                <div id="batLimitBox" style="display:none">
+                  <div class="field-lbl">Limite de carga (preservar bateria)</div>
+                  <div class="btn-row">
+                    <button class="btn sm" onclick="setBatLimit(80)">80%</button>
+                    <button class="btn sm" onclick="setBatLimit(85)">85%</button>
+                    <button class="btn sm" onclick="setBatLimit(100)">100%</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="thermalSection">
+                <div class="progress-row" style="margin-bottom:8px">
+                  <span style="color:var(--text-2);font-size:.82rem">Ventoinha / Perfil térmico</span>
+                  <strong id="fanRpmTxt" style="font-size:.82rem">-</strong>
+                </div>
+                <div id="profileBtns" class="btn-row"></div>
+                <div id="thermalNote" class="callout" style="display:none;margin-top:10px">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                  <div id="thermalNoteTxt"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VMs -->
+      <section id="tab-vms" class="section">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Máquinas Virtuais</h2>
+              <p class="card-sub">Gerencie recursos, ligue ou desligue com um toque</p>
+            </div>
+            <button class="btn primary sm" onclick="switchTab('create')">+ Criar VM</button>
+          </div>
+          <div id="vmCards" class="vm-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Saída bruta</h2>
+            <p class="card-sub">reims-ctl list</p>
+          </div>
+          <pre id="vmRaw">Carregando...</pre>
+        </div>
+      </section>
+
+      <!-- CRIAR VM -->
+      <section id="tab-create" class="section">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Baixar e Criar VM macOS</h2>
+              <p class="card-sub">Os arquivos vêm direto dos servidores da Apple</p>
+            </div>
+          </div>
+
+          <div class="os-grid">
+            <div class="os-opt selected" data-os="sequoia" onclick="selectOs('sequoia')">
+              <div class="os-title">macOS Sequoia (15) <span class="mini-badge ok">Estável</span></div>
+              <div class="os-desc">Mais leve e maduro via Vulkan (ideal para iGPU Intel e uso diário).</div>
+            </div>
+            <div class="os-opt" data-os="tahoe" onclick="selectOs('tahoe')">
+              <div class="os-title">macOS Tahoe (26) <span class="mini-badge">Novo</span></div>
+              <div class="os-desc">Versão mais recente (recomendada especialmente para GPUs dedicadas AMD/NVIDIA).</div>
+            </div>
+          </div>
+
+          <div style="margin-bottom:14px">
+            <label class="field-lbl" for="vmName">Nome da VM</label>
+            <input id="vmName" type="text" value="mac" placeholder="ex.: mac">
+          </div>
+
+          <div class="slider-grid">
+            <div class="slider-box">
+              <div class="slider-head"><span>Núcleos de CPU</span><strong id="cpusVal">6 CPUs</strong></div>
+              <input id="cpus" type="range" min="1" max="12" value="6" oninput="cpusVal.textContent=this.value+' CPUs'">
+            </div>
+            <div class="slider-box">
+              <div class="slider-head"><span>Memória RAM</span><strong id="ramVal">10 GB</strong></div>
+              <input id="ramGb" type="range" min="2" max="16" value="10" oninput="ramVal.textContent=this.value+' GB'">
+            </div>
+            <div class="slider-box">
+              <div class="slider-head"><span>Tamanho do Disco</span><strong id="diskVal">80 GB</strong></div>
+              <input id="diskGb" type="range" min="32" max="512" step="8" value="80" oninput="diskVal.textContent=this.value+' GB'">
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn primary" style="flex:1" onclick="createVm()">Baixar e Criar VM</button>
+            <button class="btn" onclick="runAction('doctor'); switchTab('logs')">Doctor</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- AUDIO -->
+      <section id="tab-audio" class="section">
+        <div class="dash-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Saída &amp; Perfil de Áudio</h2>
+                <p class="card-sub">PipeWire / WirePlumber em tempo real</p>
+              </div>
+              <button class="btn sm" onclick="loadAudio()">Atualizar</button>
+            </div>
+
+            <div class="slider-box" style="margin-bottom:14px">
+              <div class="slider-head">
+                <span>Volume geral</span>
+                <strong id="volVal">-</strong>
+              </div>
+              <input id="volRange" type="range" min="0" max="150" value="100" oninput="volVal.textContent=this.value+'%'" onchange="setVolume()">
+              <div class="btn-row" style="margin-top:10px">
+                <button class="btn sm" id="muteBtn" onclick="toggleMute()">Mudo / Ativar</button>
+                <button class="btn mint sm" onclick="withLoading(this, testSound)">
+                  <svg class="ico-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                  Testar som
+                </button>
+                <span class="status-pill" id="audioStatusPill"><span class="dot"></span><span id="audioStatusTxt">Verificando...</span></span>
+              </div>
+            </div>
+
+            <div style="margin-bottom:12px">
+              <label class="field-lbl" for="sinkSelect">Saída padrão (alto-falante / fone / HDMI)</label>
+              <div class="btn-row">
+                <select id="sinkSelect" style="flex:1"></select>
+                <button class="btn primary sm" onclick="applySink()">Usar</button>
+              </div>
+            </div>
+
+            <div>
+              <label class="field-lbl" for="profileSelect">Perfil da placa de som</label>
+              <div class="btn-row">
+                <select id="profileSelect" style="flex:1"></select>
+                <button class="btn sm" onclick="applyProfile()">Aplicar</button>
+              </div>
+            </div>
+            <div style="margin-top:12px">
+              <label class="field-lbl">Latência PipeWire (quantum — menor = menos delay)</label>
+              <div class="btn-row" id="quantumBtns">
+                <button class="btn sm" data-q="128" onclick="setQuantum(128)">128</button>
+                <button class="btn sm" data-q="256" onclick="setQuantum(256)">256</button>
+                <button class="btn sm" data-q="512" onclick="setQuantum(512)">512</button>
+                <button class="btn sm" data-q="1024" onclick="setQuantum(1024)">1024</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Equalizador 5 Bandas</h2>
+                <p class="card-sub">Filtro nativo do PipeWire (sem apps extras)</p>
+              </div>
+              <div class="toggle-wrap" id="eqToggle" onclick="toggleEqUi()">
+                <span>Ativo</span>
+                <span class="switch"></span>
+              </div>
+            </div>
+
+            <div class="preset-row" id="presetRow">
+              <button class="btn sm" onclick="applyPreset('flat')">Flat</button>
+              <button class="btn sm" onclick="applyPreset('notebook')">Notebook</button>
+              <button class="btn sm" onclick="applyPreset('bass')">Graves</button>
+              <button class="btn sm" onclick="applyPreset('voice')">Voz</button>
+              <button class="btn sm" onclick="applyPreset('cinema')">Cinema</button>
+            </div>
+            <div class="btn-row" style="margin-bottom:14px">
+              <input id="customPresetName" type="text" placeholder="Nome do preset (ex.: Fone)" style="flex:1;min-width:140px">
+              <button class="btn sm" onclick="saveCustomPreset()">Salvar preset</button>
+            </div>
+
+            <div class="eq-grid">
+              <div class="eq-band">
+                <span class="eq-freq">60 Hz</span>
+                <input id="eq0" type="range" min="-12" max="12" step="1" value="0" oninput="eqDb0.textContent=fmtDb(this.value)">
+                <span class="eq-db" id="eqDb0">0 dB</span>
+              </div>
+              <div class="eq-band">
+                <span class="eq-freq">250 Hz</span>
+                <input id="eq1" type="range" min="-12" max="12" step="1" value="0" oninput="eqDb1.textContent=fmtDb(this.value)">
+                <span class="eq-db" id="eqDb1">0 dB</span>
+              </div>
+              <div class="eq-band">
+                <span class="eq-freq">1 kHz</span>
+                <input id="eq2" type="range" min="-12" max="12" step="1" value="0" oninput="eqDb2.textContent=fmtDb(this.value)">
+                <span class="eq-db" id="eqDb2">0 dB</span>
+              </div>
+              <div class="eq-band">
+                <span class="eq-freq">4 kHz</span>
+                <input id="eq3" type="range" min="-12" max="12" step="1" value="0" oninput="eqDb3.textContent=fmtDb(this.value)">
+                <span class="eq-db" id="eqDb3">0 dB</span>
+              </div>
+              <div class="eq-band">
+                <span class="eq-freq">12 kHz</span>
+                <input id="eq4" type="range" min="-12" max="12" step="1" value="0" oninput="eqDb4.textContent=fmtDb(this.value)">
+                <span class="eq-db" id="eqDb4">0 dB</span>
+              </div>
+            </div>
+
+            <button class="btn primary" style="width:100%" onclick="saveEq()">Aplicar Equalização</button>
+            <button class="btn sm" style="width:100%;margin-top:8px" onclick="window.location='/api/audio/eq/export'">Baixar backup de presets (JSON)</button>
+            <div class="callout" style="margin-top:12px">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <div>Ao aplicar o EQ, o PipeWire reinicia rapidamente (~1s). O preset <strong>Notebook</strong> ajuda bastante em alto-falantes finos.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Entrada de Áudio (Microfone)</h2>
+                <p class="card-sub">Volume, supressão de ruído nativa (WebRTC / RNNoise) e plugins</p>
+              </div>
+              <div class="toggle-wrap" id="micFxToggle" onclick="toggleMicFxUi()">
+                <span>Filtro</span>
+                <span class="switch"></span>
+              </div>
+            </div>
+
+            <div class="slider-box" style="margin-bottom:14px">
+              <div class="slider-head">
+                <span>Volume do microfone</span>
+                <strong id="micVolVal">-</strong>
+              </div>
+              <input id="micVolRange" type="range" min="0" max="150" value="100" oninput="micVolVal.textContent=this.value+'%'" onchange="setMicVolume()">
+              <div class="btn-row" style="margin-top:10px">
+                <button class="btn sm" id="micMuteBtn" onclick="toggleMicMute()">Mudo / Ativar</button>
+                <span class="status-pill" id="micStatusPill"><span class="dot"></span><span id="micStatusTxt">Verificando...</span></span>
+              </div>
+            </div>
+
+            <div style="margin-bottom:14px">
+              <label class="field-lbl" for="sourceSelect">Microfone padrão (entrada)</label>
+              <div class="btn-row">
+                <select id="sourceSelect" style="flex:1"></select>
+                <button class="btn primary sm" onclick="applySource()">Usar</button>
+              </div>
+            </div>
+
+            <div style="margin-bottom:12px">
+              <label class="field-lbl" for="micEngineSelect">Motor de melhoria de voz</label>
+              <select id="micEngineSelect" style="width:100%" onchange="onMicEngineChange()">
+                <option value="webrtc">WebRTC nativo do PipeWire (zero downloads)</option>
+                <option value="rnnoise">RNNoise LADSPA (IA local, se instalado)</option>
+              </select>
+            </div>
+
+            <div id="micWebrtcOpts" class="btn-row" style="margin-bottom:12px;gap:14px;flex-wrap:wrap">
+              <label style="display:flex;align-items:center;gap:6px;font-size:.86rem;cursor:pointer">
+                <input type="checkbox" id="micNoiseChk" checked> Supressão de ruído
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:.86rem;cursor:pointer">
+                <input type="checkbox" id="micAecChk"> Cancelamento de eco (AEC)
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:.86rem;cursor:pointer">
+                <input type="checkbox" id="micAgcChk"> Ganho automático (AGC)
+              </label>
+            </div>
+
+            <div id="micLadspaBox" style="display:none;margin-bottom:12px">
+              <label class="field-lbl" for="micLadspaSelect">Plugin LADSPA detectado (RNNoise)</label>
+              <select id="micLadspaSelect" style="width:100%"></select>
+            </div>
+
+            <button class="btn primary" style="width:100%" onclick="withLoading(this, saveMicFx)">Aplicar no Microfone</button>
+
+            <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+              <div class="slider-head" style="margin-bottom:8px">
+                <span style="font-weight:600;font-size:.88rem">Plugins de Áudio detectados</span>
+                <span class="badge" id="pluginTotalBadge">0</span>
+              </div>
+              <div id="pluginSummary" style="font-size:.82rem;color:var(--muted);line-height:1.5">Verificando pastas de plugins...</div>
+              <div class="callout" style="margin-top:10px">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div>O filtro <strong>WebRTC</strong> já vem embutido no PipeWire (recomendado). Para <strong>RNNoise</strong>, instale <code>librnnoise_ladspa.so</code> em <code>/usr/lib/ladspa</code>. Plugins <strong>VST / VST3</strong> com interface gráfica exigem um host como <strong>Carla</strong> ou <strong>EasyEffects</strong> roteado para o PipeWire.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SISTEMA -->
+      <section id="tab-system" class="section">
+        <div class="dash-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Atualizações do ReimsBox</h2>
+                <p class="card-sub" id="sysVersionTxt">Verificando versão...</p>
+              </div>
+              <button class="btn sm" onclick="withLoading(this, () => checkUpdate(true))">
+                <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+                Verificar
+              </button>
+            </div>
+            <div class="btn-row">
+              <button class="btn primary sm" onclick="withLoading(this, () => runReimsUpdate(false))">
+                <svg class="ico-pop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+                Atualizar ReimsBox
+              </button>
+              <button class="btn sm" onclick="withLoading(this, () => runReimsUpdate(true))">Atualizar + reims-ctl</button>
+            </div>
+            <div class="callout" style="margin-top:12px">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <div>O painel reinicia sozinho ao finalizar (~5s). Requer que o repositório seja um clone Git.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Rede &amp; Wi-Fi</h2>
+                <p class="card-sub" id="wifiStatusTxt">Conecte direto pelo painel (NetworkManager)</p>
+              </div>
+              <button class="btn sm" onclick="withLoading(this, () => loadWifi(true))">Buscar redes</button>
+            </div>
+            <div style="margin-bottom:10px">
+              <label class="field-lbl" for="wifiSelect">Rede Wi-Fi</label>
+              <select id="wifiSelect" style="width:100%"><option value="">Toque em "Buscar redes"</option></select>
+            </div>
+            <div class="btn-row">
+              <input id="wifiPass" type="password" placeholder="Senha da rede (vazio se aberta)" style="flex:1;min-width:140px">
+              <button class="btn primary sm" onclick="withLoading(this, connectWifi)">Conectar</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">GPU Vulkan (multi-GPU)</h2>
+                <p class="card-sub">Escolha qual GPU o macOS usa ao iniciar</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <select id="vkIcdSelect" style="flex:1"></select>
+              <button class="btn primary sm" onclick="withLoading(this, saveGpuIcd)">Aplicar</button>
+            </div>
+            <div class="note" style="margin-top:10px;font-size:.78rem;color:var(--muted)">
+              Ideal em PCs com iGPU + placa dedicada (ex.: Ryzen 5600G + RTX 4060). Vale no próximo start da VM.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Segurança (PIN do painel)</h2>
+                <p class="card-sub" id="pinStatusTxt">Sem PIN configurado</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <input id="newPinInput" type="password" placeholder="Novo PIN (mín. 4 chars)" style="flex:1;min-width:130px" inputmode="numeric">
+              <button class="btn primary sm" onclick="setPin()">Salvar PIN</button>
+              <button class="btn danger sm" id="removePinBtn" style="display:none" onclick="clearPin()">Remover</button>
+            </div>
+            <div class="note" style="margin-top:10px;font-size:.78rem;color:var(--muted)">
+              Recuperação no SSH: <code>reimsbox --clear-pin &amp;&amp; sudo systemctl restart reims-panel</code>.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Ao cancelar o autoboot</h2>
+                <p class="card-sub">Escolha o que abre na tela local (/dev/tty1)</p>
+              </div>
+            </div>
+            <div class="btn-row" id="bootModeBtns">
+              <button class="btn sm" data-bm="panel" onclick="setBootMode('panel')">Painel Visual</button>
+              <button class="btn sm" data-bm="cli" onclick="setBootMode('cli')">CLI (reimsbox)</button>
+              <button class="btn sm" data-bm="bash" onclick="setBootMode('bash')">Bash</button>
+            </div>
+            <div class="note" style="margin-top:10px;font-size:.78rem;color:var(--muted)">
+              Com <strong>Painel Visual</strong>, o ReimsBox abre em tela cheia sem precisar de celular ou terminal.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Energia do Host</h2>
+                <p class="card-sub">Reiniciar ou desligar o Debian diretamente</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn sm" onclick="hostPower('reboot')">
+                <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+                Reiniciar host
+              </button>
+              <button class="btn danger sm" onclick="hostPower('poweroff')">
+                <svg class="ico-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
+                Desligar host
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- LOGS -->
+      <section id="tab-logs" class="section">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Diagnóstico &amp; Console</h2>
+              <p class="card-sub">Acompanhe o resultado da última ação</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn sm" onclick="runAction('doctor')">Doctor</button>
+              <button class="btn sm" onclick="runAction('vulkan')">Vulkan</button>
+              <button class="btn sm" onclick="runAction('usb')">USB</button>
+            </div>
+          </div>
+          <pre id="logOut">Nenhum log ainda.</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- BOTTOM SHEET / MODAL EDITAR -->
+  <div id="editBackdrop" class="backdrop" onclick="if(event.target===this) closeEdit()">
+    <div class="modal">
+      <div class="sheet-handle"></div>
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Editar: <span id="editVmName"></span></h2>
+          <p class="card-sub">Salva backup automático em vm.toml.bak</p>
+        </div>
+        <button class="btn sm icon-only" onclick="closeEdit()" aria-label="Fechar">✕</button>
+      </div>
+      <div class="form-2">
+        <div>
+          <label class="field-lbl" for="editCpus">CPUs</label>
+          <input id="editCpus" type="number" min="1" max="32" inputmode="numeric">
+        </div>
+        <div>
+          <label class="field-lbl" for="editRam">RAM (GB)</label>
+          <input id="editRam" type="number" min="2" max="128" inputmode="numeric">
+        </div>
+      </div>
+      <div class="form-2">
+        <div>
+          <label class="field-lbl" for="editRes">Resolução</label>
+          <input id="editRes" type="text" placeholder="1920x1080">
+        </div>
+        <div>
+          <label class="field-lbl" for="editBorderless">Sem bordas</label>
+          <select id="editBorderless">
+            <option value="true">Sim (tela cheia)</option>
+            <option value="false">Não (janela)</option>
+          </select>
+        </div>
+      </div>
+      <div class="btn-row" style="margin-bottom:12px">
+        <button class="btn primary" style="flex:1" onclick="saveEdit()">Salvar alterações</button>
+        <button class="btn" onclick="ejectInstaller()">Ejetar</button>
+        <button class="btn sm" onclick="if(editingVm) window.location='/api/vm/export?vm='+encodeURIComponent(editingVm)">Backup</button>
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
+        <label class="field-lbl" for="resizeGb">Expandir disco (GB extras — VM desligada)</label>
+        <div class="btn-row">
+          <input id="resizeGb" type="number" min="1" max="500" value="20" inputmode="numeric" style="flex:1;min-width:90px">
+          <button class="btn mint sm" onclick="resizeDisk()">+ Expandir</button>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:12px">
+        <label class="field-lbl" for="snapName">Snapshots rápidos (VM desligada)</label>
+        <div class="btn-row">
+          <input id="snapName" type="text" placeholder="ex.: antes-update" style="flex:1;min-width:120px">
+          <button class="btn sm" onclick="snapAction('create')">Criar</button>
+        </div>
+        <div id="snapList" class="snap-list"></div>
+      </div>
+      <div class="callout" style="margin-top:14px">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <div>Desligue a VM antes de editar, expandir disco ou restaurar snapshot. Backup em <code>vm.toml.bak</code>.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONFIRM BOTTOM SHEET (substitui confirm() nativo) -->
+  <div id="confirmBackdrop" class="backdrop" style="z-index:90" onclick="if(event.target===this) resolveConfirm(false)">
+    <div class="modal" style="max-width:390px">
+      <div class="sheet-handle"></div>
+      <h2 class="card-title" style="margin-bottom:8px" id="confirmTitle">Confirmar ação</h2>
+      <p class="card-sub" style="font-size:.9rem;color:var(--text-2);margin-bottom:18px" id="confirmMsg"></p>
+      <div class="btn-row">
+        <button class="btn" style="flex:1" onclick="resolveConfirm(false)">Cancelar</button>
+        <button class="btn primary" id="confirmOkBtn" style="flex:1" onclick="resolveConfirm(true)">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
+
+  <!-- LOCK OVERLAY (quando PIN estiver ativo) -->
+  <div id="lockOverlay" class="lock-overlay">
+    <div class="lock-card">
+      <h2 class="card-title" style="margin-bottom:6px">ReimsBox Bloqueado</h2>
+      <p class="card-sub" style="margin-bottom:16px">Digite seu PIN para acessar o painel</p>
+      <input id="loginPin" type="password" placeholder="PIN" inputmode="numeric" style="text-align:center;margin-bottom:12px" onkeydown="if(event.key==='Enter') doLogin()">
+      <button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
