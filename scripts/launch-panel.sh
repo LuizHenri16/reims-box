@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Abre o painel web local do ReimsBox em tela cheia usando WebKitGTK.
+# Funciona tanto em sessao grafica quanto direto de um TTY puro (via labwc -S).
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+URL="${1:-${REIMS_PANEL_URL:-http://127.0.0.1:8088}}"
+KIOSK="${SCRIPT_DIR}/panel-kiosk.py"
+
+if ! python3 -c "import gi; gi.require_version('Gtk', '3.0')" >/dev/null 2>&1; then
+  echo "Erro: dependencias do WebKitGTK ausentes."
+  echo "Instale com: sudo apt-get install -y python3-gi gir1.2-webkit2-4.1"
+  exit 1
+fi
+
+# Garante que o servico local do painel responda antes de abrir a janela
+for _ in $(seq 1 10); do
+  if curl -fsS -m 1 "${URL}/api/system/health" >/dev/null 2>&1 || curl -fsS -m 1 "${URL}" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.3
+done
+
+if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]; then
+  echo "==> Abrindo Painel ReimsBox em tela cheia (${URL})..."
+  exec python3 "${KIOSK}" "${URL}"
+fi
+
+if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
+  UID_NUM="$(id -u)"
+  if [[ -d "/run/user/${UID_NUM}" ]]; then
+    export XDG_RUNTIME_DIR="/run/user/${UID_NUM}"
+  else
+    export XDG_RUNTIME_DIR="/tmp/reims-xdg-${UID_NUM}"
+    mkdir -p -m 700 "${XDG_RUNTIME_DIR}"
+  fi
+fi
+
+if command -v labwc >/dev/null 2>&1; then
+  echo "==> Abrindo Painel ReimsBox em tela cheia via labwc (Ctrl+Q para sair)..."
+  exec labwc -S "python3 ${KIOSK} ${URL}"
+fi
+
+if command -v cage >/dev/null 2>&1; then
+  echo "==> Abrindo Painel ReimsBox em tela cheia via cage (Ctrl+Q para sair)..."
+  exec cage -- python3 "${KIOSK}" "${URL}"
+fi
+
+echo "Erro: nenhum servidor grafico (Wayland/X11), labwc ou cage disponivel."
+exit 1

@@ -88,7 +88,9 @@ sudo apt-get install -y \
   seatd \
   systemd-zram-generator \
   libwayland-client0 \
-  libxkbcommon0
+  libxkbcommon0 \
+  python3-gi \
+  gir1.2-webkit2-4.1
 
 echo "==> [4/7] Detectando GPU e instalando drivers especificos..."
 GPU_LINES="$(lspci | grep -iE 'VGA compatible controller|3D controller|Display controller' || true)"
@@ -225,6 +227,13 @@ sudo tee /usr/local/bin/reimsbox >/dev/null <<EOF
 exec python3 "${PROJECT_DIR}/scripts/reimsbox-cli.py" "\$@"
 EOF
 sudo chmod +x /usr/local/bin/reimsbox
+
+# Instala atalho global 'reimsbox-panel' para abrir o painel em tela cheia (WebKitGTK)
+sudo tee /usr/local/bin/reimsbox-panel >/dev/null <<EOF
+#!/usr/bin/env bash
+exec bash "${PROJECT_DIR}/scripts/launch-panel.sh" "\$@"
+EOF
+sudo chmod +x /usr/local/bin/reimsbox-panel
 mkdir -p "${HOME}/.config/reims-book"
 touch "${HOME}/.config/reims-book/auto-cli"
 
@@ -285,6 +294,7 @@ echo " Reinicie para ativar kernel, drivers e grupos: sudo reboot"
 echo ""
 echo " Depois de reiniciar:"
 echo "   - Abrir CLI interativa:  reimsbox"
+echo "   - Painel visual (kiosk): reimsbox-panel  (Ctrl+Q para sair)"
 echo "   - Ativar autoboot/CLI:   ${PROJECT_DIR}/scripts/enable-autostart.sh"
 echo "   - Checar host:           reims-ctl doctor"
 if [[ -n "${HOST_IP}" && "${SKIP_PANEL}" -eq 0 ]]; then

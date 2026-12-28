@@ -687,16 +687,17 @@ def draw_dashboard() -> None:
         print(f"  {c(C_WHITE, '4')}) Editar VM (CPU/RAM/Res)         {c(C_WHITE, 'W')}) Rede & Wi-Fi")
     print(f"  {c(C_WHITE, '5')}) Expandir disco                  {c(C_WHITE, 'D')}) Diagnostico (doctor/Vulkan)")
     print(f"  {c(C_WHITE, '6')}) Snapshots (criar/restaurar)     {c(C_WHITE, 'U')}) Atualizar ReimsBox")
-    print(f"  {c(C_WHITE, '7')}) Ejetar instalador               {c(C_WHITE, 'P')}) Energia (reiniciar/desligar)")
+    print(f"  {c(C_WHITE, '7')}) Ejetar instalador               {c(C_WHITE, 'G')}) Painel visual (fullscreen)")
     if has_bat:
-        print(f"  {c(C_WHITE, 'W')}) Rede & Wi-Fi                    {c(C_WHITE, '0')}) Sair para o bash")
-    else:
+        print(f"  {c(C_WHITE, 'W')}) Rede & Wi-Fi                    {c(C_WHITE, 'P')}) Energia (reiniciar/desligar)")
         print(f"  {c(C_WHITE, '0')}) Sair para o bash")
+    else:
+        print(f"  {c(C_WHITE, 'P')}) Energia (reiniciar/desligar)    {c(C_WHITE, '0')}) Sair para o bash")
     print(rule())
 
 
 def main() -> None:
-    if len(sys.argv) > 1 and sys.argv[1] in ("--cli-on", "--cli-off", "--clear-pin", "update"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("--cli-on", "--cli-off", "--clear-pin", "update", "panel"):
         CFG_DIR.mkdir(parents=True, exist_ok=True)
         if sys.argv[1] == "--cli-on":
             AUTO_CLI_FLAG.write_text("1", encoding="utf-8")
@@ -709,6 +710,8 @@ def main() -> None:
             print("PIN do painel web removido! Reinicie: sudo systemctl restart reims-panel")
         elif sys.argv[1] == "update":
             run_cmd(["bash", str(SCRIPT_DIR / "update.sh"), *sys.argv[2:]])
+        elif sys.argv[1] == "panel":
+            run_cmd(["bash", str(SCRIPT_DIR / "launch-panel.sh"), *sys.argv[2:]])
         return
 
     if not list_vms() and sys.stdin.isatty():
@@ -759,6 +762,8 @@ def main() -> None:
             with_reims = ask("Atualizar reims-ctl tambem? (s/n)", "n").lower() in ("s", "sim", "y", "yes")
             run_cmd(["bash", str(SCRIPT_DIR / "update.sh")] + (["--reims"] if with_reims else []))
             pause()
+        elif choice == "g":
+            run_cmd(["bash", str(SCRIPT_DIR / "launch-panel.sh")])
         elif choice == "p":
             action_power(); pause()
         elif choice in ("0", "q", "exit"):
