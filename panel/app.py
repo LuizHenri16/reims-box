@@ -583,29 +583,138 @@ def _detect_wayland_env() -> dict[str, str]:
     return env
 
 
-def get_display_info() -> dict[str, Any]:
-    conn, conn_dir = _find_connected_drm_connector()
-    resolutions: list[str] = []
+def _parse_wlr_randr_outputs(wlr_text: str) -> dict[str, dict[str, Any]]:
+    outputs: dict[str, dict[str, Any]] = {}
+    cur_name = ""
+    for raw_line in wlr_text.splitlines():
+        if raw_line and not raw_line[0].isspace():
+            cur_name = raw_line.split()[0].strip()
+            outputs[cur_name] = {
+                "enabled": True,
+                "resolutions": [],
+                "hz_by_res": {},
+                "current_res": None,
+                "current_hz": None,
+                "scale": 1.0,
+                "x": 0,
+                "y": 0,
+            }
+            continue
+        if not cur_name:
+            continue
+        item = outputs[cur_name]
+        st = raw_line.strip()
+        if st.startswith("Enabled:"):
+            item["enabled"] = st.split(":", 1)[1].strip().lower() == "yes"
+            continue
+        if st.startswith("Scale:"):
+            try:
+                item["scale"] = round(float(st.split(":", 1)[1].strip()), 2)
+            except ValueError:
+                pass
+            continue
+        if st.startswith("Position:"):
+            pm = re.match(r"Position:\s*(-?\d+)\s*,\s*(-?\d+)", st)
+            if pm:
+                item["x"] = int(pm.group(1))
+                item["y"] = int(pm.group(2))
+            continue
+        mm = re.search(r"(\d+x\d+)\s*px,\s*([0-9]+(?:\.[0-9]+)?)\s*Hz", raw_line)
+        if mm:
+            r_str = mm.group(1)
+            hz_val = round(float(mm.group(2)), 2)
+            item["hz_by_res"].setdefault(r_str, [])
+            if hz_val not in item["hz_by_res"][r_str]:
+                item["hz_by_res"][r_str].append(hz_val)
+            if r_str not in item["resolutions"]:
+                item["resolutions"].append(r_str)
+            if "current" in raw_line:
+                item["current_res"] = r_str
+                item["current_hz"] = hz_val
+    return outputs
+
+
+def _merge_edid_rates(
+    conn_dir: Path | None,
+    resolutions: list[str],
+    hz_by_res: dict[str, list[float]],
+    target_res: str,
+    native_res: str,
+) -> tuple[list[float], str, int | None]:
+    rates = sorted(hz_by_res.get(target_res) or hz_by_res.get(native_res) or [], reverse=True)
+    source = "wlr-randr" if rates else ""
+    edid_max_vfreq: int | None = None
+    if conn_dir and (conn_dir / "edid").is_file():
+        edid_rates, edid_max_vfreq = _parse_edid_modes(conn_dir / "edid")
+        for r_key in edid_rates:
+            if r_key not in resolutions:
+                resolutions.append(r_key)
+        cand = edid_rates.get(target_res) or edid_rates.get(native_res) or []
+        for hz in cand:
+            if all(abs(existing - hz) > 0.25 for existing in rates):
+                rates.append(hz)
+        if edid_max_vfreq:
+            for step in (60.0, 75.0, 100.0, 120.0, 144.0, 165.0, 180.0, 200.0, 240.0, 360.0):
+                if step <= edid_max_vfreq + 0.5 and all(abs(existing - step) > 0.5 for existing in rates):
+                    rates.append(step)
+            if all(abs(existing - float(edid_max_vfreq)) > 0.5 for existing in rates):
+                rates.append(float(edid_max_vfreq))
+        if rates and not source:
+            source = "edid"
+    return sorted(rates, reverse=True), source or "none", edid_max_vfreq
+
+
+def _read_drm_modes(conn_dir: Path | None) -> list[str]:
+    out: list[str] = []
     if conn_dir and (conn_dir / "modes").is_file():
         try:
             for line in (conn_dir / "modes").read_text(encoding="utf-8", errors="ignore").splitlines():
                 m = line.strip()
-                if re.match(r"^\d+x\d+$", m) and m not in resolutions:
-                    resolutions.append(m)
+                if re.match(r"^\d+x\d+$", m) and m not in out:
+                    out.append(m)
         except OSError:
             pass
+    return out
 
-    native_res = resolutions[0] if resolutions else "1920x1080"
+
+def _order_monitors_with_primary(monitors: list[dict[str, Any]], primary: str) -> list[dict[str, Any]]:
+    if not primary:
+        return list(monitors)
+    prim = [m for m in monitors if m.get("name") == primary]
+    rest = [m for m in monitors if m.get("name") != primary]
+    return prim + rest if prim else list(monitors)
+
+
+def _filter_monitors_for_mode(monitors: list[dict[str, Any]], mode: str) -> tuple[list[dict[str, Any]], list[str]]:
+    if mode == "internal":
+        internal = [m for m in monitors if str(m.get("name", "")).startswith("eDP-")]
+        if internal:
+            active_names = {str(m["name"]) for m in internal}
+            return internal, [str(m["name"]) for m in monitors if str(m["name"]) not in active_names]
+    elif mode == "external":
+        external = [m for m in monitors if not str(m.get("name", "")).startswith("eDP-")]
+        if external:
+            active_names = {str(m["name"]) for m in external}
+            return external, [str(m["name"]) for m in monitors if str(m["name"]) not in active_names]
+    return list(monitors), []
+
+
+def get_display_info() -> dict[str, Any]:
+    drm_conns = _detect_connected_drm_connectors()
     cfg = _load_display_cfg()
-    saved_res = str(cfg.get("resolution") or "").strip()
-    saved_hz = cfg.get("refresh_hz")
-    target_res = saved_res if re.match(r"^\d+x\d+$", saved_res) else native_res
+    saved_layout = str(cfg.get("layout") or "right").strip().lower()
+    if saved_layout not in ("above", "below", "left", "right"):
+        saved_layout = "right"
+    saved_mode = str(cfg.get("mode") or "extend").strip().lower()
+    if saved_mode not in ("extend", "mirror", "internal", "external"):
+        saved_mode = "extend"
+    saved_outputs = cfg.get("outputs") if isinstance(cfg.get("outputs"), dict) else {}
+    saved_primary = str(cfg.get("primary") or "").strip()
 
-    current_hz: float | None = None
-    hz_by_res: dict[str, list[float]] = {}
     wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
     wlr_available = bool(wlr_bin)
     wlr_active = False
+    wlr_outputs: dict[str, dict[str, Any]] = {}
     if wlr_bin:
         wenv = _detect_wayland_env()
         if wenv.get("WAYLAND_DISPLAY"):
@@ -623,80 +732,121 @@ def get_display_info() -> dict[str, Any]:
                 out = ""
             if out:
                 wlr_active = True
-                cur_out = ""
-                for raw_line in out.splitlines():
-                    if raw_line and not raw_line[0].isspace():
-                        cur_out = raw_line.split()[0].strip()
-                        if not conn:
-                            conn = cur_out
-                        continue
-                    if conn and cur_out != conn:
-                        continue
-                    mm = re.search(r"(\d+x\d+)\s*px,\s*([0-9]+(?:\.[0-9]+)?)\s*Hz", raw_line)
-                    if mm:
-                        r_str = mm.group(1)
-                        hz_val = round(float(mm.group(2)), 2)
-                        hz_by_res.setdefault(r_str, [])
-                        if hz_val not in hz_by_res[r_str]:
-                            hz_by_res[r_str].append(hz_val)
-                        if r_str not in resolutions:
-                            resolutions.append(r_str)
-                        if "current" in raw_line:
-                            target_res = r_str
-                            current_hz = hz_val
+                wlr_outputs = _parse_wlr_randr_outputs(out)
 
-    rates = sorted(hz_by_res.get(target_res) or hz_by_res.get(native_res) or [], reverse=True)
-    source = "wlr-randr" if rates else ""
+    drm_by_name: dict[str, dict[str, Any]] = {str(c["name"]): c for c in drm_conns}
+    ordered_names = [str(c["name"]) for c in drm_conns]
+    for wn in wlr_outputs:
+        if wn not in ordered_names:
+            ordered_names.append(wn)
+    if not ordered_names:
+        ordered_names = []
 
-    edid_max_vfreq: int | None = None
-    if conn_dir and (conn_dir / "edid").is_file():
-        edid_rates, edid_max_vfreq = _parse_edid_modes(conn_dir / "edid")
-        cand = edid_rates.get(target_res) or edid_rates.get(native_res) or []
-        for hz in cand:
-            if all(abs(existing - hz) > 0.25 for existing in rates):
-                rates.append(hz)
-        if edid_max_vfreq:
-            for step in (60.0, 75.0, 100.0, 120.0, 144.0, 165.0, 180.0, 200.0, 240.0, 360.0):
-                if step <= edid_max_vfreq + 0.5 and all(abs(existing - step) > 0.5 for existing in rates):
-                    rates.append(step)
-            if all(abs(existing - float(edid_max_vfreq)) > 0.5 for existing in rates):
-                rates.append(float(edid_max_vfreq))
-        if rates and not source:
-            source = "edid"
+    if saved_primary not in ordered_names:
+        saved_primary = ordered_names[0] if ordered_names else ""
 
-    rates = sorted(rates, reverse=True)
-    monitors = [
-        {"name": str(m["name"]), "resolution": str(m["resolution"])}
-        for m in _detect_connected_drm_connectors()
-    ]
+    monitors: list[dict[str, Any]] = []
+    for name in ordered_names:
+        c_dir = drm_by_name.get(name, {}).get("dir")
+        resolutions = _read_drm_modes(c_dir)
+        wlr_m = wlr_outputs.get(name, {})
+        for r_wlr in wlr_m.get("resolutions", []):
+            if r_wlr not in resolutions:
+                resolutions.append(r_wlr)
+        native_res = resolutions[0] if resolutions else str(drm_by_name.get(name, {}).get("resolution") or "1920x1080")
+        out_cfg = saved_outputs.get(name) if isinstance(saved_outputs.get(name), dict) else {}
+        s_res = str(out_cfg.get("resolution") or (cfg.get("resolution") if name == saved_primary else "") or "").strip()
+        s_hz = out_cfg.get("refresh_hz") if out_cfg.get("refresh_hz") not in (None, "") else (cfg.get("refresh_hz") if name == saved_primary else None)
+        s_scale = out_cfg.get("scale") if out_cfg.get("scale") not in (None, "") else wlr_m.get("scale", 1.0)
+        try:
+            scale_val = round(float(s_scale), 2)
+        except (TypeError, ValueError):
+            scale_val = 1.0
+        target_res = str(wlr_m.get("current_res") or (s_res if re.match(r"^\d+x\d+$", s_res) else native_res))
+        hz_by_res = wlr_m.get("hz_by_res") or {}
+        rates, src, max_vfreq = _merge_edid_rates(c_dir, resolutions, hz_by_res, target_res, native_res)
+        mm = re.match(r"^(\d+)x(\d+)$", target_res)
+        mw, mh = (int(mm.group(1)), int(mm.group(2))) if mm else (1920, 1080)
+        monitors.append(
+            {
+                "name": name,
+                "is_internal": name.startswith("eDP-"),
+                "is_primary": name == saved_primary,
+                "enabled": bool(wlr_m.get("enabled", True)),
+                "resolution": target_res,
+                "native_resolution": native_res,
+                "resolutions": resolutions[:16],
+                "current_hz": wlr_m.get("current_hz"),
+                "refresh_rates": rates,
+                "hz_by_res": hz_by_res,
+                "max_hz": max_vfreq or (rates[0] if rates else None),
+                "rates_source": src,
+                "saved_hz": s_hz,
+                "saved_resolution": s_res or None,
+                "scale": scale_val,
+                "w": mw,
+                "h": mh,
+                "x": int(wlr_m.get("x", 0)),
+                "y": int(wlr_m.get("y", 0)),
+            }
+        )
+
+    # Calcula posicoes logicas para o preview visual proporcional
+    active_mons, disabled_names = _filter_monitors_for_mode(
+        _order_monitors_with_primary(monitors, saved_primary), saved_mode
+    )
+    pos_map = {n: (px, py) for n, px, py in compute_monitor_layout_positions(active_mons, saved_layout, saved_mode, saved_primary)}
+    for m in monitors:
+        if m["name"] in disabled_names:
+            m["enabled_in_mode"] = False
+        else:
+            m["enabled_in_mode"] = True
+        if not wlr_active and m["name"] in pos_map:
+            m["x"], m["y"] = pos_map[m["name"]]
+        elif m["name"] in pos_map:
+            m["preview_x"], m["preview_y"] = pos_map[m["name"]]
+        if "preview_x" not in m:
+            m["preview_x"], m["preview_y"] = m["x"], m["y"]
+
+    primary_info = next((m for m in monitors if m["name"] == saved_primary), monitors[0] if monitors else None)
     return {
-        "connector": conn or "N/D",
+        "connector": primary_info["name"] if primary_info else "N/D",
+        "primary": saved_primary or (primary_info["name"] if primary_info else ""),
+        "mode": saved_mode,
+        "layout": saved_layout,
         "monitors": monitors,
-        "display_count": len(monitors) or 1,
-        "resolution": target_res,
-        "native_resolution": native_res,
-        "resolutions": resolutions[:16],
-        "current_hz": current_hz,
-        "refresh_rates": rates,
-        "max_hz": edid_max_vfreq or (rates[0] if rates else None),
-        "rates_source": source or "none",
-        "saved_hz": saved_hz,
-        "saved_resolution": saved_res or None,
+        "display_count": len(active_mons) or 1,
+        "resolution": primary_info["resolution"] if primary_info else "1920x1080",
+        "native_resolution": primary_info["native_resolution"] if primary_info else "1920x1080",
+        "resolutions": primary_info["resolutions"] if primary_info else [],
+        "current_hz": primary_info["current_hz"] if primary_info else None,
+        "refresh_rates": primary_info["refresh_rates"] if primary_info else [],
+        "max_hz": primary_info["max_hz"] if primary_info else None,
+        "rates_source": primary_info["rates_source"] if primary_info else "none",
+        "saved_hz": primary_info["saved_hz"] if primary_info else cfg.get("refresh_hz"),
+        "saved_resolution": primary_info["saved_resolution"] if primary_info else cfg.get("resolution"),
+        "scale": primary_info["scale"] if primary_info else 1.0,
         "wlr_randr": wlr_available,
         "wayland_active": wlr_active,
-        "layout": str(cfg.get("layout") or "right"),
         "host_model": get_host_model(),
     }
 
 
 def compute_monitor_layout_positions(
-    monitors: list[dict[str, Any]], layout: str = "right"
+    monitors: list[dict[str, Any]],
+    layout: str = "right",
+    mode: str = "extend",
+    primary: str = "",
 ) -> list[tuple[str, int, int]]:
     """Calcula coordenadas (x, y) centralizadas e nao-negativas para wlr-randr --pos."""
     if not monitors:
         return []
+    ordered = _order_monitors_with_primary(monitors, primary)
+    if mode == "mirror":
+        return [(str(m["name"]), 0, 0) for m in ordered]
+    active, _ = _filter_monitors_for_mode(ordered, mode)
     dims: list[tuple[str, int, int]] = []
-    for m in monitors:
+    for m in active:
         res_s = str(m.get("resolution") or "1920x1080")
         mm = re.match(r"^(\d+)x(\d+)$", res_s)
         w, h = (int(mm.group(1)), int(mm.group(2))) if mm else (1920, 1080)
@@ -737,13 +887,43 @@ def apply_display_cfg(
     resolution: str | None,
     refresh_hz: float | None,
     layout: str | None = None,
+    output: str | None = None,
+    scale: float | None = None,
+    mode: str | None = None,
+    primary: str | None = None,
 ) -> tuple[bool, str]:
     info = get_display_info()
-    conn = info["connector"]
+    monitors = info.get("monitors") or []
     existing_cfg = _load_display_cfg()
-    target_res = (resolution or info["resolution"] or "1920x1080").strip()
-    if not re.match(r"^\d+x\d+$", target_res):
+    outputs_cfg: dict[str, dict[str, Any]] = {}
+    if isinstance(existing_cfg.get("outputs"), dict):
+        for k, v in existing_cfg["outputs"].items():
+            if isinstance(v, dict):
+                outputs_cfg[str(k)] = dict(v)
+
+    valid_names = {str(m["name"]) for m in monitors}
+    target_out = (output or info.get("primary") or info.get("connector") or "").strip()
+    if target_out and target_out == "N/D":
+        target_out = ""
+    if valid_names and target_out and target_out not in valid_names:
+        return False, f"Monitor desconhecido: {target_out}"
+
+    target_primary = (primary or str(existing_cfg.get("primary") or info.get("primary") or target_out)).strip()
+    if valid_names and target_primary not in valid_names:
+        target_primary = info.get("primary") or target_out
+
+    target_layout = (layout or str(existing_cfg.get("layout") or "right")).strip().lower()
+    if target_layout not in ("above", "below", "left", "right"):
+        return False, "Posição inválida (use above, below, left ou right)."
+
+    target_mode = (mode or str(existing_cfg.get("mode") or "extend")).strip().lower()
+    if target_mode not in ("extend", "mirror", "internal", "external"):
+        return False, "Modo inválido (use extend, mirror, internal ou external)."
+
+    target_res = (resolution or "").strip() or None
+    if target_res and not re.match(r"^\d+x\d+$", target_res):
         return False, "Resolução inválida (use ex.: 1920x1080)."
+
     hz_num: float | None = None
     if refresh_hz is not None:
         try:
@@ -752,20 +932,43 @@ def apply_display_cfg(
             return False, "Taxa de atualização (Hz) inválida."
         if not (24 <= hz_num <= 500):
             return False, "Taxa de atualização fora da faixa suportada (24–500 Hz)."
-    elif existing_cfg.get("refresh_hz") not in (None, ""):
-        try:
-            hz_num = round(float(existing_cfg["refresh_hz"]), 2)
-        except (TypeError, ValueError):
-            hz_num = None
 
-    target_layout = (layout or str(existing_cfg.get("layout") or "right")).strip().lower()
-    if target_layout not in ("above", "below", "left", "right"):
-        return False, "Posição inválida (use above, below, left ou right)."
+    scale_num: float | None = None
+    if scale is not None:
+        try:
+            scale_num = round(float(scale), 2)
+        except (TypeError, ValueError):
+            return False, "Escala inválida."
+        if not (0.5 <= scale_num <= 3.0):
+            return False, "Use uma escala entre 0.5 e 3.0."
+
+    if target_out:
+        out_entry = dict(outputs_cfg.get(target_out, {}))
+        if target_res:
+            out_entry["resolution"] = target_res
+        if hz_num is not None:
+            out_entry["refresh_hz"] = hz_num
+        if scale_num is not None:
+            out_entry["scale"] = scale_num
+        if out_entry:
+            outputs_cfg[target_out] = out_entry
+
+    prim_cfg = outputs_cfg.get(target_primary, {})
+    top_res = prim_cfg.get("resolution") or target_res or info.get("resolution") or "1920x1080"
+    top_hz = prim_cfg.get("refresh_hz") if prim_cfg.get("refresh_hz") not in (None, "") else existing_cfg.get("refresh_hz")
+    if target_out == target_primary and hz_num is not None:
+        top_hz = hz_num
 
     CFG_DIR.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, Any] = {"resolution": target_res, "layout": target_layout}
-    if hz_num is not None:
-        payload["refresh_hz"] = hz_num
+    payload: dict[str, Any] = {
+        "resolution": top_res,
+        "layout": target_layout,
+        "mode": target_mode,
+        "primary": target_primary,
+        "outputs": outputs_cfg,
+    }
+    if top_hz is not None:
+        payload["refresh_hz"] = top_hz
     DISPLAY_CFG_FILE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
     cfg_script = Path(__file__).resolve().parent.parent / "scripts" / "configure-display.sh"
@@ -779,37 +982,103 @@ def apply_display_cfg(
     applied_live = False
     wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
     wenv = _detect_wayland_env()
-    if wlr_bin and wenv.get("WAYLAND_DISPLAY"):
+    if wlr_bin and wenv.get("WAYLAND_DISPLAY") and monitors:
+        ordered = _order_monitors_with_primary(monitors, target_primary)
+        active_mons, disabled_names = _filter_monitors_for_mode(ordered, target_mode)
+        pos_list = compute_monitor_layout_positions(
+            [
+                {
+                    "name": m["name"],
+                    "resolution": outputs_cfg.get(m["name"], {}).get("resolution") or m["resolution"],
+                }
+                for m in ordered
+            ],
+            target_layout,
+            target_mode,
+            target_primary,
+        )
+        pos_map = {n: (px, py) for n, px, py in pos_list}
         cmd_args: list[str] = [wlr_bin]
-        if conn and conn != "N/D":
-            mode = f"{target_res}@{hz_num:g}Hz" if hz_num is not None else target_res
-            if hz_num is not None and info.get("refresh_rates"):
-                best = min(info["refresh_rates"], key=lambda v: abs(float(v) - hz_num))
-                if abs(float(best) - hz_num) <= 2.5:
-                    mode = f"{target_res}@{float(best):g}Hz"
-            cmd_args += ["--output", conn, "--mode", mode]
-        monitors = info.get("monitors") or []
-        if len(monitors) >= 2:
-            for m_name, mx, my in compute_monitor_layout_positions(monitors, target_layout):
-                cmd_args += ["--output", m_name, "--pos", f"{mx},{my}"]
+        for m in ordered:
+            m_name = str(m["name"])
+            if m_name in disabled_names:
+                cmd_args += ["--output", m_name, "--off"]
+                continue
+            oc = outputs_cfg.get(m_name, {})
+            m_res = str(oc.get("resolution") or m["resolution"])
+            m_hz = oc.get("refresh_hz")
+            m_scale = oc.get("scale")
+            cmd_args += ["--output", m_name, "--on"]
+            if m_hz not in (None, ""):
+                hz_f = float(m_hz)
+                cand_rates = (m.get("hz_by_res") or {}).get(m_res) or m.get("refresh_rates") or []
+                mode_str = f"{m_res}@{hz_f:g}Hz"
+                if cand_rates:
+                    best = min(cand_rates, key=lambda v: abs(float(v) - hz_f))
+                    if abs(float(best) - hz_f) <= 2.5:
+                        mode_str = f"{m_res}@{float(best):g}Hz"
+                cmd_args += ["--mode", mode_str]
+            elif target_res and m_name == target_out:
+                cmd_args += ["--mode", m_res]
+            if m_scale not in (None, ""):
+                cmd_args += ["--scale", f"{float(m_scale):g}"]
+            if m_name in pos_map:
+                px, py = pos_map[m_name]
+                cmd_args += ["--pos", f"{px},{py}"]
         if len(cmd_args) > 1:
             res = subprocess.run(
                 cmd_args,
                 env=wenv,
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=6,
                 check=False,
             )
             applied_live = res.returncode == 0
 
-    layout_labels = {"above": "acima", "below": "abaixo", "left": "à esquerda", "right": "à direita"}
-    label = f"{target_res} @ {hz_num:g} Hz" if hz_num is not None else target_res
-    if len(info.get("monitors") or []) >= 2:
-        label += f" · tela externa {layout_labels.get(target_layout, target_layout)}"
+    parts = []
+    if target_out:
+        parts.append(target_out)
+    if target_res:
+        parts.append(target_res)
+    if hz_num is not None:
+        parts.append(f"{hz_num:g} Hz")
+    if scale_num is not None:
+        parts.append(f"{scale_num:g}x")
+    if mode:
+        mode_lbl = {"extend": "Estender", "mirror": "Espelhar", "internal": "Só interna", "external": "Só externa"}
+        parts.append(mode_lbl.get(target_mode, target_mode))
+    if layout:
+        lay_lbl = {"above": "acima", "below": "abaixo", "left": "à esquerda", "right": "à direita"}
+        parts.append(f"externa {lay_lbl.get(target_layout, target_layout)}")
+    if primary:
+        parts.append(f"principal: {target_primary}")
+    summary = " · ".join(parts) or "Configuração de monitores atualizada"
     if applied_live:
-        return True, f"Monitor ajustado ao vivo: {label}."
-    return True, f"Salvo ({label}). Será aplicado automaticamente ao abrir o painel ou a VM."
+        return True, f"Aplicado ao vivo: {summary}."
+    return True, f"Salvo ({summary}). Será aplicado ao abrir o painel ou a VM."
+
+
+def get_vm_wireless_info(vm: str) -> dict[str, Any]:
+    cfg_path = VMS_DIR / vm / "vm.toml"
+    enabled = False
+    if cfg_path.is_file() and tomllib is not None:
+        try:
+            parsed = tomllib.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
+            net = parsed.get("network") if isinstance(parsed.get("network"), dict) else {}
+            enabled = bool(net.get("wireless", False))
+        except Exception:
+            pass
+    bt_status = ""
+    reims_bin = shutil.which("reims-ctl", path=ENV["PATH"])
+    if reims_bin:
+        bt_status = run_quick([reims_bin, "bluetooth-sharing", "status"], timeout=4)
+    return {
+        "vm": vm,
+        "enabled": enabled,
+        "bt_sharing_status": bt_status,
+        "supported_macos": "macOS 15.8.5, 26.6.2 e 26.7.2 (Wi-Fi/BT/AirDrop em x86-64)",
+    }
 
 
 def get_gpu_name() -> str:
@@ -2063,6 +2332,15 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json(get_display_info())
             return
 
+        if path == "/api/vm/wireless":
+            qs = parse_qs(parsed.query)
+            vm = str(qs.get("vm", ["mac"])[0]).strip()
+            if not vm or not all(c.isalnum() or c in "-_" for c in vm):
+                self.send_json({"error": "VM inválida"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(get_vm_wireless_info(vm))
+            return
+
         if path == "/api/battery":
             self.send_json(
                 {
@@ -2470,19 +2748,89 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
         if path == "/api/display":
             res_val = str(body.get("resolution") or "").strip() or None
             layout_val = str(body.get("layout") or "").strip() or None
+            out_val = str(body.get("output") or "").strip() or None
+            mode_val = str(body.get("mode") or "").strip() or None
+            primary_val = str(body.get("primary") or "").strip() or None
             raw_hz = body.get("refresh_hz")
+            raw_scale = body.get("scale")
             hz_val: float | None = None
+            scale_val: float | None = None
             if raw_hz not in (None, ""):
                 try:
                     hz_val = float(raw_hz)
                 except (TypeError, ValueError):
                     self.send_json({"error": "Valor de Hz inválido"}, status=HTTPStatus.BAD_REQUEST)
                     return
-            ok, msg = apply_display_cfg(res_val, hz_val, layout=layout_val)
+            if raw_scale not in (None, ""):
+                try:
+                    scale_val = float(raw_scale)
+                except (TypeError, ValueError):
+                    self.send_json({"error": "Escala inválida"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+            ok, msg = apply_display_cfg(
+                res_val,
+                hz_val,
+                layout=layout_val,
+                output=out_val,
+                scale=scale_val,
+                mode=mode_val,
+                primary=primary_val,
+            )
             if not ok:
                 self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
                 return
             self.send_json({"ok": True, "message": msg, "display": get_display_info()})
+            return
+
+        if path == "/api/vm/wireless":
+            vm = str(body.get("vm", "")).strip()
+            if not vm or not all(c.isalnum() or c in "-_" for c in vm):
+                self.send_json({"error": "VM inválida"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            reims_bin = shutil.which("reims-ctl", path=ENV["PATH"])
+            if not reims_bin:
+                self.send_json({"error": "reims-ctl não encontrado"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if body.get("install_bt_service"):
+                ok, msg = start_background_task(
+                    "Instalar bluetooth-sharing",
+                    [reims_bin, "bluetooth-sharing", "install"],
+                )
+                if not ok:
+                    self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                    return
+                self.send_json({"ok": True, "message": "Instalação do serviço Bluetooth/AirDrop iniciada! Acompanhe na aba Logs."})
+                return
+            vm_list = run_quick([reims_bin, "list"])
+            for info_vm in list_vms_structured(vm_list):
+                if info_vm["name"] == vm and info_vm["running"]:
+                    self.send_json(
+                        {"error": "Desligue a VM antes de alterar Wireless/Bluetooth."},
+                        status=HTTPStatus.CONFLICT,
+                    )
+                    return
+            enabled = bool(body.get("enabled", False))
+            res = subprocess.run(
+                [reims_bin, "set", vm, "--wireless", "true" if enabled else "false"],
+                env=ENV,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if res.returncode != 0:
+                self.send_json(
+                    {"error": (res.stderr or res.stdout).strip() or "Falha ao alterar --wireless"},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
+            self.send_json(
+                {
+                    "ok": True,
+                    "message": f"Wireless/Bluetooth {'ativado' if enabled else 'desativado'} em '{vm}'. Vale no próximo start!",
+                    "wireless": get_vm_wireless_info(vm),
+                }
+            )
             return
 
         if path == "/api/vm/snapshot":

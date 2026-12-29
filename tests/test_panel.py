@@ -259,6 +259,43 @@ class TestMultiMonitorHelpers(unittest.TestCase):
         right = app.compute_monitor_layout_positions(mons, "right")
         self.assertEqual(right, [("eDP-1", 0, 180), ("DP-1", 1920, 0)])
 
+        # Principal trocado para DP-1 no modo acima
+        above_dp = app.compute_monitor_layout_positions(mons, "above", mode="extend", primary="DP-1")
+        self.assertEqual(above_dp, [("DP-1", 0, 1080), ("eDP-1", 320, 0)])
+
+        # Modo espelhar: ambos em (0,0)
+        mirror = app.compute_monitor_layout_positions(mons, "right", mode="mirror")
+        self.assertEqual(mirror, [("eDP-1", 0, 0), ("DP-1", 0, 0)])
+
+        # Modo so interna / so externa
+        internal = app.compute_monitor_layout_positions(mons, "right", mode="internal")
+        self.assertEqual(internal, [("eDP-1", 0, 0)])
+        external = app.compute_monitor_layout_positions(mons, "right", mode="external")
+        self.assertEqual(external, [("DP-1", 0, 0)])
+
+    def test_parse_wlr_randr_outputs(self) -> None:
+        sample = """DP-1 "AOC Q27G4 (DP-1)"
+  Enabled: yes
+  Position: 1920,0
+  Scale: 1.250000
+  Modes:
+    2560x1440 px, 60.000000 Hz (preferred, current)
+    1920x1080 px, 120.000000 Hz
+eDP-1 "BOE (eDP-1)"
+  Enabled: yes
+  Position: 0,0
+  Scale: 1.000000
+  Modes:
+    1920x1080 px, 59.999001 Hz (preferred, current)
+"""
+        parsed = app._parse_wlr_randr_outputs(sample)
+        self.assertIn("DP-1", parsed)
+        self.assertIn("eDP-1", parsed)
+        self.assertEqual(parsed["DP-1"]["current_res"], "2560x1440")
+        self.assertEqual(parsed["DP-1"]["scale"], 1.25)
+        self.assertEqual(parsed["DP-1"]["x"], 1920)
+        self.assertIn(120.0, parsed["DP-1"]["hz_by_res"]["1920x1080"])
+
 
 if __name__ == "__main__":
     unittest.main()

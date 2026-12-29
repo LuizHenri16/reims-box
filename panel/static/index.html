@@ -42,7 +42,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
           <span class="lbl">Apps</span>
         </button>
-        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); loadDisplay(); loadSetupState(); checkUpdate(false); loadWifi(false)" title="Sistema & Atualizações">
+        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); loadDisplay(); loadVmWireless(); loadSetupState(); checkUpdate(false); loadWifi(false)" title="Sistema & Atualizações">
           <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           <span class="lbl">Sistema</span>
         </button>
@@ -635,29 +635,93 @@
             </div>
           </div>
 
-          <div class="card">
+          <div class="card card-wide">
             <div class="card-head">
               <div>
-                <h2 class="card-title">Monitor &amp; Taxa de Atualização (Hz)</h2>
-                <p class="card-sub" id="dispStatusTxt">Detectando conector e taxas suportadas...</p>
+                <h2 class="card-title">Monitores &amp; Taxa de Atualização (Hz)</h2>
+                <p class="card-sub" id="dispStatusTxt">Detectando conectores e taxas suportadas...</p>
               </div>
               <button class="btn sm" onclick="withLoading(this, loadDisplay)">Detectar</button>
             </div>
-            <div class="btn-row" style="margin-bottom:8px">
-              <select id="dispHzSelect" style="flex:1"><option value="">Carregando...</option></select>
-              <button class="btn primary sm" onclick="withLoading(this, saveDisplayHz)">Aplicar</button>
-            </div>
-            <div id="dispLayoutBox" style="display:none;margin-bottom:10px">
-              <div class="field-lbl" style="margin-bottom:6px">Posição da tela externa (host)</div>
-              <div class="btn-row" style="flex-wrap:wrap;gap:6px" id="dispLayoutBtns">
-                <button class="btn sm" data-layout="above" onclick="saveDisplayLayout('above')">↑ Acima</button>
-                <button class="btn sm" data-layout="right" onclick="saveDisplayLayout('right')">→ Direita</button>
-                <button class="btn sm" data-layout="left" onclick="saveDisplayLayout('left')">← Esquerda</button>
-                <button class="btn sm" data-layout="below" onclick="saveDisplayLayout('below')">↓ Abaixo</button>
+
+            <!-- Preview visual interativo das telas -->
+            <div id="dispPreview" class="disp-preview" aria-label="Pré-visualização dos monitores"></div>
+
+            <!-- Seletor de monitor ativo -->
+            <div id="dispMonTabs" class="btn-row" style="flex-wrap:wrap;gap:6px;margin-bottom:12px"></div>
+
+            <!-- Controles individuais do monitor selecionado -->
+            <div class="disp-controls-grid">
+              <div>
+                <label class="field-lbl" for="dispResSelect">Resolução</label>
+                <select id="dispResSelect" style="width:100%" onchange="onDispResChange()"></select>
+              </div>
+              <div>
+                <label class="field-lbl" for="dispHzSelect">Taxa (Hz)</label>
+                <select id="dispHzSelect" style="width:100%"><option value="">Carregando...</option></select>
+              </div>
+              <div>
+                <label class="field-lbl" for="dispScaleSelect">Escala</label>
+                <select id="dispScaleSelect" style="width:100%">
+                  <option value="1">1.0× (Padrão)</option>
+                  <option value="1.25">1.25×</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="2">2.0× (HiDPI)</option>
+                </select>
               </div>
             </div>
+
+            <div class="btn-row" style="flex-wrap:wrap;gap:8px;margin-bottom:12px">
+              <button class="btn primary sm" onclick="withLoading(this, saveSelectedDisplay)">Aplicar neste monitor</button>
+              <button class="btn sm" id="dispPrimaryBtn" style="display:none" onclick="withLoading(this, setSelectedPrimary)">Definir como principal</button>
+            </div>
+
+            <!-- Controles multi-monitor (exibidos automaticamente com 2+ telas) -->
+            <div id="dispMultiBox" style="display:none;padding-top:12px;border-top:1px solid var(--border);margin-bottom:8px">
+              <div class="even-grid" style="gap:12px">
+                <div>
+                  <div class="field-lbl" style="margin-bottom:6px">Modo de exibição</div>
+                  <div class="btn-row" style="flex-wrap:wrap;gap:6px" id="dispModeBtns">
+                    <button class="btn sm" data-mode="extend" onclick="saveDisplayMode('extend')">Estender</button>
+                    <button class="btn sm" data-mode="mirror" onclick="saveDisplayMode('mirror')">Espelhar</button>
+                    <button class="btn sm" data-mode="internal" onclick="saveDisplayMode('internal')">Só interna</button>
+                    <button class="btn sm" data-mode="external" onclick="saveDisplayMode('external')">Só externa</button>
+                  </div>
+                </div>
+                <div id="dispLayoutBox">
+                  <div class="field-lbl" style="margin-bottom:6px">Posição da tela externa</div>
+                  <div class="btn-row" style="flex-wrap:wrap;gap:6px" id="dispLayoutBtns">
+                    <button class="btn sm" data-layout="above" onclick="saveDisplayLayout('above')">↑ Acima</button>
+                    <button class="btn sm" data-layout="right" onclick="saveDisplayLayout('right')">→ Direita</button>
+                    <button class="btn sm" data-layout="left" onclick="saveDisplayLayout('left')">← Esquerda</button>
+                    <button class="btn sm" data-layout="below" onclick="saveDisplayLayout('below')">↓ Abaixo</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div class="note" style="font-size:.78rem;color:var(--muted)" id="dispNoteTxt">
-              Detecta automaticamente os valores em Hz suportados pelo monitor via <code>wlr-randr</code> / DRM e aplica ao painel e à VM.
+              Clique em uma tela na pré-visualização acima para ajustar resolução, Hz, escala ou definir como principal.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Wireless / Bluetooth / AirDrop</h2>
+                <p class="card-sub" id="wlStatusTxt">Compartilha Wi-Fi e Bluetooth do host com o macOS</p>
+              </div>
+              <div class="toggle-wrap" id="wlToggle" onclick="toggleVmWireless()">
+                <span>Ativo</span>
+                <span class="switch"></span>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-bottom:10px">
+              <select id="wlVmSelect" style="flex:1" onchange="loadVmWireless()"></select>
+              <button class="btn sm" onclick="withLoading(this, installBtSharing)">Instalar BT/AirDrop</button>
+            </div>
+            <div class="note" style="font-size:.78rem;color:var(--muted)" id="wlNoteTxt">
+              Requer a VM desligada. Suporte nativo no <code>reims-ctl</code> para <strong>macOS 15.8.5, 26.6.2 e 26.7.2</strong> (Wi-Fi + Bluetooth + AirDrop).
             </div>
           </div>
 

@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Detecta AUTOMATICAMENTE todos os monitores ativos (conectores DRM com status == connected),
-# gera/atualiza ~/.config/labwc/rc.xml (1 tela: MoveTo/ResizeTo fullscreen; 2+ telas: sem MoveTo
-# para nao empilhar janelas), sincroniza automaticamente --displays / --resolution / --refresh-rate
-# no reims-ctl e aplica a taxa de atualizacao (Hz) salva via wlr-randr.
+# Gerenciador automatico de monitores do ReimsBox (multi-monitor zero-config):
+# - Detecta ate 4 conectores DRM ativos (eDP-* primeiro, depois DP/HDMI/outros).
+# - Respeita ~/.config/reims-book/display.json (mode, primary, layout e outputs[nome]: resolution, refresh_hz, scale).
+# - Gera ~/.config/labwc/rc.xml (1 tela ativa: MoveTo/ResizeTo fullscreen; 2+: sem MoveTo para nao empilhar).
+# - Sincroniza --displays / --resolution / --refresh-rate nativamente no reims-ctl.
+# - Aplica --on/--off, --mode (Hz exato), --scale e --pos via wlr-randr quando em sessao Wayland.
 #
 # Uso:
-#   ./scripts/configure-display.sh --write-rc           # atualiza labwc/rc.xml
-#   ./scripts/configure-display.sh --sync-vm <nome>     # sincroniza displays/res/Hz no reims-ctl
-#   ./scripts/configure-display.sh --apply-hz           # aplica modo/Hz via wlr-randr (dentro do Wayland)
-#   ./scripts/configure-display.sh --ensure-hz          # reaplica so se divergir (sem flicker)
+#   ./scripts/configure-display.sh --write-rc
+#   ./scripts/configure-display.sh --sync-vm <nome>
+#   ./scripts/configure-display.sh --apply-hz
+#   ./scripts/configure-display.sh --ensure-hz
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
 CFG_FILE="${HOME}/.config/reims-book/display.json"
@@ -46,103 +48,150 @@ if [[ "${DO_RC}" -eq 0 && "${DO_HZ}" -eq 0 && -z "${SYNC_VM}" ]]; then
   DO_HZ=1
 fi
 
-# Lista conectores conectados (eDP-* primeiro, depois DP/HDMI/demais), no maximo 4 (limite do reims-vgpu)
-# Formato por linha: <dir>|<name>|<native_res>
-detect_all_connectors() {
-  local edp_list=()
-  local ext_list=()
-  local status_file
-  for status_file in /sys/class/drm/card*-*/status; do
-    [[ -r "${status_file}" ]] || continue
-    local st
-    st="$(tr -d ' \r\n' < "${status_file}" 2>/dev/null || true)"
-    [[ "${st}" == "connected" ]] || continue
-    local dir base name res
-    dir="$(dirname "${status_file}")"
-    base="$(basename "${dir}")"
-    name="${base#card*-}"
-    res=""
-    if [[ -r "${dir}/modes" ]]; then
-      res="$(awk '/^[0-9]+x[0-9]+$/ {print; exit}' "${dir}/modes" 2>/dev/null || true)"
-    fi
-    [[ "${res}" =~ ^[0-9]+x[0-9]+$ ]] || res="1920x1080"
-    if [[ "${name}" == eDP-* ]]; then
-      edp_list+=("${dir}|${name}|${res}")
-    else
-      ext_list+=("${dir}|${name}|${res}")
-    fi
-  done
-  local all=("${edp_list[@]}" "${ext_list[@]}")
-  local count=0
-  local entry
-  for entry in "${all[@]}"; do
-    [[ -n "${entry}" ]] || continue
-    echo "${entry}"
-    count=$((count + 1))
-    [[ "${count}" -ge 4 ]] && break
-  done
-}
+# Calcula o plano completo de telas em Python puro a partir de /sys/class/drm + display.json
+PLAN_JSON="$(python3 - "${CFG_FILE}" <<'PY'
+import json, re, sys
+from pathlib import Path
 
-read_saved_cfg() {
-  if [[ -f "${CFG_FILE}" ]] && command -v python3 >/dev/null 2>&1; then
-    python3 - "${CFG_FILE}" <<'PY'
-import json, sys
-try:
-    d = json.loads(open(sys.argv[1], encoding="utf-8").read())
-    print(f"{d.get('resolution','')}|{d.get('refresh_hz','')}|{d.get('layout','right')}")
-except Exception:
-    print("||right")
+cfg_path = Path(sys.argv[1])
+cfg = {}
+if cfg_path.is_file():
+    try:
+        loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            cfg = loaded
+    except Exception:
+        pass
+
+mode = str(cfg.get("mode") or "extend").strip().lower()
+if mode not in ("extend", "mirror", "internal", "external"):
+    mode = "extend"
+layout = str(cfg.get("layout") or "right").strip().lower()
+if layout not in ("above", "below", "left", "right"):
+    layout = "right"
+primary = str(cfg.get("primary") or "").strip()
+outputs_cfg = cfg.get("outputs") if isinstance(cfg.get("outputs"), dict) else {}
+
+edp, ext = [], []
+drm = Path("/sys/class/drm")
+if drm.is_dir():
+    for sf in sorted(drm.glob("card*-*/status")):
+        try:
+            if sf.read_text(encoding="utf-8", errors="ignore").strip() != "connected":
+                continue
+        except OSError:
+            continue
+        cd = sf.parent
+        name = re.sub(r"^card\d+-", "", cd.name)
+        res = "1920x1080"
+        mf = cd / "modes"
+        if mf.is_file():
+            for line in mf.read_text(encoding="utf-8", errors="ignore").splitlines():
+                m = line.strip()
+                if re.match(r"^\d+x\d+$", m):
+                    res = m
+                    break
+        item = {"name": name, "native_res": res}
+        (edp if name.startswith("eDP-") else ext).append(item)
+
+mons = (edp + ext)[:4]
+names = [m["name"] for m in mons]
+if not mons:
+    mons = [{"name": "", "native_res": str(cfg.get("resolution") or "1920x1080")}]
+    names = [""]
+
+if primary not in names:
+    primary = names[0]
+
+# Ordena com o monitor principal primeiro (Display 0 do reims-vgpu)
+ordered = [m for m in mons if m["name"] == primary] + [m for m in mons if m["name"] != primary]
+
+# Aplica overrides individuais
+for m in ordered:
+    oc = outputs_cfg.get(m["name"]) if isinstance(outputs_cfg.get(m["name"]), dict) else {}
+    s_res = str(oc.get("resolution") or (cfg.get("resolution") if m["name"] == primary else "") or "").strip()
+    m["res"] = s_res if re.match(r"^\d+x\d+$", s_res) else m["native_res"]
+    s_hz = oc.get("refresh_hz") if oc.get("refresh_hz") not in (None, "") else (cfg.get("refresh_hz") if m["name"] == primary else None)
+    m["hz"] = float(s_hz) if s_hz not in (None, "") else None
+    s_sc = oc.get("scale")
+    m["scale"] = float(s_sc) if s_sc not in (None, "") else 1.0
+
+# Filtra ativos conforme modo
+if mode == "internal":
+    active = [m for m in ordered if m["name"].startswith("eDP-")] or ordered[:1]
+elif mode == "external":
+    active = [m for m in ordered if not m["name"].startswith("eDP-")] or ordered[:1]
+else:
+    active = list(ordered)
+active_names = {m["name"] for m in active}
+disabled = [m["name"] for m in ordered if m["name"] not in active_names and m["name"]]
+
+# Calcula posicoes
+if mode == "mirror":
+    pos_map = {m["name"]: (0, 0) for m in active}
+elif len(active) == 1:
+    pos_map = {active[0]["name"]: (0, 0)}
+else:
+    dims = []
+    for m in active:
+        mm = re.match(r"^(\d+)x(\d+)$", m["res"])
+        dims.append((m["name"], int(mm.group(1)), int(mm.group(2))) if mm else (m["name"], 1920, 1080))
+    pn, pw, ph = dims[0]
+    raw = [(pn, 0, 0)]
+    if layout == "above":
+        y = 0
+        for n, w, h in dims[1:]:
+            y -= h
+            raw.append((n, (pw - w) // 2, y))
+    elif layout == "below":
+        y = ph
+        for n, w, h in dims[1:]:
+            raw.append((n, (pw - w) // 2, y))
+            y += h
+    elif layout == "left":
+        x = 0
+        for n, w, h in dims[1:]:
+            x -= w
+            raw.append((n, x, (ph - h) // 2))
+    else:
+        x = pw
+        for n, w, h in dims[1:]:
+            raw.append((n, x, (ph - h) // 2))
+            x += w
+    mx, my = min(x for _, x, _ in raw), min(y for _, _, y in raw)
+    pos_map = {n: (x - mx, y - my) for n, x, y in raw}
+
+for m in active:
+    px, py = pos_map.get(m["name"], (0, 0))
+    m["x"], m["y"] = px, py
+
+print(json.dumps({
+    "mode": mode,
+    "layout": layout,
+    "primary": primary,
+    "active": active,
+    "disabled": disabled,
+    "display_count": max(1, len(active)),
+    "res_csv": ",".join(m["res"] for m in active),
+    "primary_res": active[0]["res"],
+    "primary_hz": active[0]["hz"],
+}))
 PY
-  else
-    echo "||right"
-  fi
-}
+)"
 
-mapfile -t CONN_ROWS < <(detect_all_connectors)
-DISP_COUNT="${#CONN_ROWS[@]}"
-
-CONN_DIR=""
-CONN_NAME=""
-PRIMARY_RES="1920x1080"
-RES_LIST=()
-for row in "${CONN_ROWS[@]}"; do
-  [[ -n "${row}" ]] || continue
-  IFS='|' read -r r_dir r_name r_res <<< "${row}"
-  if [[ -z "${CONN_NAME}" ]]; then
-    CONN_DIR="${r_dir}"
-    CONN_NAME="${r_name}"
-    PRIMARY_RES="${r_res}"
-  fi
-  RES_LIST+=("${r_res}")
-done
-
-SAVED_INFO="$(read_saved_cfg)"
-IFS='|' read -r SAVED_RES SAVED_HZ SAVED_LAYOUT <<< "${SAVED_INFO}"
-[[ -n "${SAVED_LAYOUT}" ]] || SAVED_LAYOUT="right"
-
-if [[ "${DISP_COUNT}" -eq 0 ]]; then
-  DISP_COUNT=1
-  if [[ "${SAVED_RES}" =~ ^[0-9]+x[0-9]+$ ]]; then
-    PRIMARY_RES="${SAVED_RES}"
-  fi
-  RES_LIST=("${PRIMARY_RES}")
-elif [[ "${DISP_COUNT}" -eq 1 && "${SAVED_RES}" =~ ^[0-9]+x[0-9]+$ ]]; then
-  PRIMARY_RES="${SAVED_RES}"
-  RES_LIST=("${SAVED_RES}")
-fi
-
-RES_CSV="$(IFS=,; echo "${RES_LIST[*]}")"
+DISP_COUNT="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["display_count"])' "${PLAN_JSON}")"
+PRIMARY_RES="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["primary_res"])' "${PLAN_JSON}")"
+PRIMARY_HZ="$(python3 -c 'import json,sys; v=json.loads(sys.argv[1])["primary_hz"]; print("" if v is None else v)' "${PLAN_JSON}")"
+RES_CSV="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["res_csv"])' "${PLAN_JSON}")"
 DISP_W="${PRIMARY_RES%x*}"
 DISP_H="${PRIMARY_RES#*x}"
 
 # 1. Atualiza ~/.config/labwc/rc.xml
-#    - 1 tela: MoveTo 0,0 + ResizeTo WxH (garante preenchimento em tela cheia)
-#    - 2+ telas: remove MoveTo/ResizeTo para o reims-vgpu posicionar cada janela em seu monitor!
 if [[ "${DO_RC}" -eq 1 ]]; then
   mkdir -p "${HOME}/.config/labwc"
   if [[ "${DISP_COUNT}" -ge 2 ]]; then
     WINDOW_RULE_BLOCK='    <windowRule identifier="*" serverDecoration="no" />'
-    RC_MARKER="serverDecoration=\"no\" />"
+    RC_MARKER='serverDecoration="no" />'
   else
     WINDOW_RULE_BLOCK="    <windowRule identifier=\"*\" serverDecoration=\"no\">
       <action name=\"MoveTo\" x=\"0\" y=\"0\"/>
@@ -195,15 +244,14 @@ EOF
   fi
 fi
 
-# 2. Sincroniza automaticamente telas, resolucoes e refresh-rate nativos no reims-ctl
+# 2. Sincroniza displays, resolucoes e refresh-rate nativos no reims-ctl
 if [[ -n "${SYNC_VM}" ]] && command -v reims-ctl >/dev/null 2>&1; then
   VM_TOML="${VMS_DIR}/${SYNC_VM}/vm.toml"
   if [[ -f "${VM_TOML}" ]]; then
-    # So altera se a VM nao estiver rodando
     if ! reims-ctl list 2>/dev/null | grep -iE "(^|[[:space:]])${SYNC_VM}([[:space:]]|$)" | grep -qiE "running|active"; then
       ARGS=(set "${SYNC_VM}" --displays "${DISP_COUNT}" --resolution "${RES_CSV}" --borderless true)
-      if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-        ARGS+=(--refresh-rate "${SAVED_HZ}")
+      if [[ -n "${PRIMARY_HZ}" && "${PRIMARY_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        ARGS+=(--refresh-rate "${PRIMARY_HZ}")
       fi
       echo "==> Sincronizando ${DISP_COUNT} tela(s) (${RES_CSV}) na VM '${SYNC_VM}'..."
       reims-ctl "${ARGS[@]}" >/dev/null 2>&1 || true
@@ -211,7 +259,7 @@ if [[ -n "${SYNC_VM}" ]] && command -v reims-ctl >/dev/null 2>&1; then
   fi
 fi
 
-# 3. Aplica/confirma a taxa de atualizacao (Hz) e a posicao multi-monitor via wlr-randr
+# 3. Aplica modo, escala, Hz exato e posicoes via wlr-randr quando em sessao Wayland
 if [[ "${DO_HZ}" -eq 1 ]] && command -v wlr-randr >/dev/null 2>&1; then
   if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
     UID_NUM="$(id -u)"
@@ -225,102 +273,105 @@ if [[ "${DO_HZ}" -eq 1 ]] && command -v wlr-randr >/dev/null 2>&1; then
   fi
 
   if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-    # Aplica posicionamento multi-monitor salvo (above / below / left / right)
-    if [[ "${DISP_COUNT}" -ge 2 ]]; then
-      MON_SPEC="$(for row in "${CONN_ROWS[@]}"; do IFS='|' read -r _ rn rr <<< "${row}"; echo "${rn}:${rr}"; done | paste -sd, -)"
-      POS_ARGS="$(python3 - "${MON_SPEC}" "${SAVED_LAYOUT}" <<'PY'
-import re, sys
-spec, layout = sys.argv[1], sys.argv[2]
-dims = []
-for part in spec.split(","):
-    if ":" not in part:
-        continue
-    name, res = part.split(":", 1)
-    m = re.match(r"^(\d+)x(\d+)$", res)
-    w, h = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
-    dims.append((name, w, h))
-if len(dims) < 2:
-    sys.exit(0)
-pn, pw, ph = dims[0]
-raw = [(pn, 0, 0)]
-ext = dims[1:]
-if layout == "above":
-    y = 0
-    for n, w, h in ext:
-        y -= h
-        raw.append((n, (pw - w) // 2, y))
-elif layout == "below":
-    y = ph
-    for n, w, h in ext:
-        raw.append((n, (pw - w) // 2, y))
-        y += h
-elif layout == "left":
-    x = 0
-    for n, w, h in ext:
-        x -= w
-        raw.append((n, x, (ph - h) // 2))
-else:
-    x = pw
-    for n, w, h in ext:
-        raw.append((n, x, (ph - h) // 2))
-        x += w
-mx, my = min(x for _, x, _ in raw), min(y for _, _, y in raw)
-print(" ".join(f"--output {n} --pos {x - mx},{y - my}" for n, x, y in raw))
-PY
-)"
-      if [[ -n "${POS_ARGS}" ]]; then
-        # shellcheck disable=SC2086
-        wlr-randr ${POS_ARGS} >/dev/null 2>&1 || true
-      fi
-    fi
+    MAX_TRIES=10
+    [[ "${ENSURE_ONLY}" -eq 1 ]] && MAX_TRIES=1
+    for _attempt in $(seq 1 "${MAX_TRIES}"); do
+      WLR_OUT="$(wlr-randr 2>/dev/null || true)"
+      if [[ -n "${WLR_OUT}" ]]; then
+        CMD_LINE="$(python3 - "${PLAN_JSON}" "${ENSURE_ONLY}" "${WLR_OUT}" <<'PY'
+import json, re, sys
+plan = json.loads(sys.argv[1])
+ensure = sys.argv[2] == "1"
+wlr_text = sys.argv[3]
 
-    if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-      MAX_TRIES=10
-      [[ "${ENSURE_ONLY}" -eq 1 ]] && MAX_TRIES=1
-      for _attempt in $(seq 1 "${MAX_TRIES}"); do
-        WLR_OUT="$(wlr-randr 2>/dev/null || true)"
-        if [[ -n "${WLR_OUT}" ]]; then
-          EXACT_INFO="$(printf '%s\n' "${WLR_OUT}" | python3 - "${CONN_NAME}" "${DISP_W}x${DISP_H}" "${SAVED_HZ}" "${ENSURE_ONLY}" <<'PY'
-import re, sys
-conn, res, target_s, ensure_s = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-target = float(target_s)
-ensure = ensure_s == "1"
+# Parser wlr-randr
+live = {}
 cur = ""
-best = None
-current_hz = None
-for line in sys.stdin:
-    if line and not line[0].isspace():
-        cur = line.split()[0].strip()
+for raw in wlr_text.splitlines():
+    if raw and not raw[0].isspace():
+        cur = raw.split()[0].strip()
+        live[cur] = {"modes": [], "cur_res": None, "cur_hz": None, "x": 0, "y": 0, "scale": 1.0, "enabled": True}
         continue
-    if conn and cur != conn:
+    if not cur:
         continue
-    m = re.search(r"(\d+x\d+)\s*px,\s*([0-9]+(?:\.[0-9]+)?)\s*Hz", line)
-    if m and m.group(1) == res:
-        hz = float(m.group(2))
-        if "current" in line:
-            current_hz = hz
-        diff = abs(hz - target)
-        if best is None or diff < best[0]:
-            best = (diff, f"{cur}|{res}@{m.group(2)}Hz")
-if ensure and current_hz is not None and abs(current_hz - target) <= 2.5:
-    sys.exit(0)
-if best and best[0] <= 2.5:
-    print(best[1])
+    s = raw.strip()
+    if s.startswith("Enabled:"):
+        live[cur]["enabled"] = s.split(":", 1)[1].strip().lower() == "yes"
+    elif s.startswith("Scale:"):
+        try:
+            live[cur]["scale"] = float(s.split(":", 1)[1].strip())
+        except ValueError:
+            pass
+    elif s.startswith("Position:"):
+        pm = re.match(r"Position:\s*(-?\d+)\s*,\s*(-?\d+)", s)
+        if pm:
+            live[cur]["x"], live[cur]["y"] = int(pm.group(1)), int(pm.group(2))
+    else:
+        mm = re.search(r"(\d+x\d+)\s*px,\s*([0-9]+(?:\.[0-9]+)?)\s*Hz", raw)
+        if mm:
+            r_str, hz_str = mm.group(1), mm.group(2)
+            live[cur]["modes"].append((r_str, float(hz_str), hz_str))
+            if "current" in raw:
+                live[cur]["cur_res"] = r_str
+                live[cur]["cur_hz"] = float(hz_str)
+
+args = []
+needs_apply = False
+for dname in plan.get("disabled", []):
+    if dname in live and live[dname]["enabled"]:
+        needs_apply = True
+        args += ["--output", dname, "--off"]
+
+for m in plan.get("active", []):
+    name = m["name"]
+    if not name or name not in live:
+        continue
+    lv = live[name]
+    res = m["res"]
+    target_hz = m["hz"]
+    scale = m["scale"]
+    px, py = m["x"], m["y"]
+
+    chosen_mode = None
+    if target_hz is not None:
+        cands = [(abs(hz - target_hz), hs, hz) for rs, hz, hs in lv["modes"] if rs == res]
+        if cands:
+            cands.sort(key=lambda t: t[0])
+            if cands[0][0] <= 2.5:
+                chosen_mode = f"{res}@{cands[0][1]}Hz"
+                if lv["cur_res"] != res or lv["cur_hz"] is None or abs(lv["cur_hz"] - cands[0][2]) > 0.5:
+                    needs_apply = True
+    elif lv["cur_res"] != res and any(rs == res for rs, _, _ in lv["modes"]):
+        chosen_mode = res
+        needs_apply = True
+
+    if not lv["enabled"]:
+        needs_apply = True
+    if abs(lv["scale"] - scale) > 0.02:
+        needs_apply = True
+    if lv["x"] != px or lv["y"] != py:
+        needs_apply = True
+
+    args += ["--output", name, "--on"]
+    if chosen_mode:
+        args += ["--mode", chosen_mode]
+    args += ["--scale", f"{scale:g}", "--pos", f"{px},{py}"]
+
+if args and (not ensure or needs_apply):
+    print(" ".join(args))
 PY
 )"
-          if [[ -n "${EXACT_INFO}" ]]; then
-            OUT_CONN="${EXACT_INFO%%|*}"
-            EXACT_MODE="${EXACT_INFO##*|}"
-            echo "==> Aplicando modo exato no monitor (${OUT_CONN}): ${EXACT_MODE}"
-            if wlr-randr --output "${OUT_CONN}" --mode "${EXACT_MODE}" >/dev/null 2>&1; then
-              break
-            fi
-          elif [[ "${ENSURE_ONLY}" -eq 1 ]]; then
+        if [[ -n "${CMD_LINE}" ]]; then
+          echo "==> wlr-randr ${CMD_LINE}"
+          # shellcheck disable=SC2086
+          if wlr-randr ${CMD_LINE} >/dev/null 2>&1; then
             break
           fi
+        else
+          break
         fi
-        sleep 0.5
-      done
-    fi
+      fi
+      sleep 0.5
+    done
   fi
 fi
