@@ -593,6 +593,7 @@ def _parse_wlr_randr_outputs(wlr_text: str) -> dict[str, dict[str, Any]]:
                 "enabled": True,
                 "resolutions": [],
                 "hz_by_res": {},
+                "raw_hz_by_res": {},
                 "current_res": None,
                 "current_hz": None,
                 "scale": 1.0,
@@ -622,10 +623,14 @@ def _parse_wlr_randr_outputs(wlr_text: str) -> dict[str, dict[str, Any]]:
         mm = re.search(r"(\d+x\d+)\s*px,\s*([0-9]+(?:\.[0-9]+)?)\s*Hz", raw_line)
         if mm:
             r_str = mm.group(1)
-            hz_val = round(float(mm.group(2)), 2)
+            raw_hz = mm.group(2)
+            hz_val = round(float(raw_hz), 2)
             item["hz_by_res"].setdefault(r_str, [])
             if hz_val not in item["hz_by_res"][r_str]:
                 item["hz_by_res"][r_str].append(hz_val)
+            raw_list = item["raw_hz_by_res"].setdefault(r_str, [])
+            if all(existing_raw != raw_hz for _, existing_raw in raw_list):
+                raw_list.append((hz_val, raw_hz))
             if r_str not in item["resolutions"]:
                 item["resolutions"].append(r_str)
             if "current" in raw_line:
@@ -755,7 +760,12 @@ def get_display_info() -> dict[str, Any]:
                 resolutions.append(r_wlr)
         native_res = resolutions[0] if resolutions else str(drm_by_name.get(name, {}).get("resolution") or "1920x1080")
         out_cfg = saved_outputs.get(name) if isinstance(saved_outputs.get(name), dict) else {}
-        s_res = str(out_cfg.get("resolution") or (cfg.get("resolution") if name == saved_primary else "") or "").strip()
+        cfg_top_res = str(cfg.get("resolution") or "").strip() if name == saved_primary else ""
+        if cfg_top_res and resolutions and cfg_top_res not in resolutions:
+            cfg_top_res = ""
+        s_res = str(out_cfg.get("resolution") or cfg_top_res or "").strip()
+        if s_res and resolutions and s_res not in resolutions:
+            s_res = ""
         s_hz = out_cfg.get("refresh_hz") if out_cfg.get("refresh_hz") not in (None, "") else (cfg.get("refresh_hz") if name == saved_primary else None)
         s_scale = out_cfg.get("scale") if out_cfg.get("scale") not in (None, "") else wlr_m.get("scale", 1.0)
         try:
@@ -764,6 +774,7 @@ def get_display_info() -> dict[str, Any]:
             scale_val = 1.0
         target_res = str(wlr_m.get("current_res") or (s_res if re.match(r"^\d+x\d+$", s_res) else native_res))
         hz_by_res = wlr_m.get("hz_by_res") or {}
+        raw_hz_by_res = wlr_m.get("raw_hz_by_res") or {}
         rates, src, max_vfreq = _merge_edid_rates(c_dir, resolutions, hz_by_res, target_res, native_res)
         mm = re.match(r"^(\d+)x(\d+)$", target_res)
         mw, mh = (int(mm.group(1)), int(mm.group(2))) if mm else (1920, 1080)
@@ -779,6 +790,7 @@ def get_display_info() -> dict[str, Any]:
                 "current_hz": wlr_m.get("current_hz"),
                 "refresh_rates": rates,
                 "hz_by_res": hz_by_res,
+                "raw_hz_by_res": raw_hz_by_res,
                 "max_hz": max_vfreq or (rates[0] if rates else None),
                 "rates_source": src,
                 "saved_hz": s_hz,
@@ -849,8 +861,14 @@ def compute_monitor_layout_positions(
     for m in active:
         res_s = str(m.get("resolution") or "1920x1080")
         mm = re.match(r"^(\d+)x(\d+)$", res_s)
-        w, h = (int(mm.group(1)), int(mm.group(2))) if mm else (1920, 1080)
-        dims.append((str(m["name"]), w, h))
+        pw_raw, ph_raw = (int(mm.group(1)), int(mm.group(2))) if mm else (1920, 1080)
+        try:
+            sc = float(m.get("scale") or 1.0)
+        except (TypeError, ValueError):
+            sc = 1.0
+        if sc <= 0:
+            sc = 1.0
+        dims.append((str(m["name"]), max(1, int(round(pw_raw / sc))), max(1, int(round(ph_raw / sc)))))
     if len(dims) == 1:
         return [(dims[0][0], 0, 0)]
 
@@ -881,6 +899,95 @@ def compute_monitor_layout_positions(
     min_x = min(x for _, x, _ in raw)
     min_y = min(y for _, _, y in raw)
     return [(name, x - min_x, y - min_y) for name, x, y in raw]
+
+
+def _pick_exact_mode_str(mon: dict[str, Any], target_res: str, target_hz: float | None) -> str | None:
+    """Retorna string exata compativel com wlr-randr --mode preservando decimais (ex.: 59.999001Hz)."""
+    raw_map = mon.get("raw_hz_by_res") or {}
+    hz_map = mon.get("hz_by_res") or {}
+    res_list = mon.get("resolutions") or []
+    known_res = set(raw_map.keys()) | set(hz_map.keys()) | set(res_list)
+    if known_res and target_res not in known_res:
+        return None
+    if target_hz is None:
+        return target_res
+    raw_cands = raw_map.get(target_res) or []
+    if raw_cands:
+        best_val, best_raw = min(raw_cands, key=lambda pair: abs(float(pair[0]) - target_hz))
+        if abs(float(best_val) - target_hz) <= 2.5:
+            return f"{target_res}@{best_raw}Hz"
+    cand_rates = hz_map.get(target_res) or mon.get("refresh_rates") or []
+    if cand_rates:
+        best = min(cand_rates, key=lambda v: abs(float(v) - target_hz))
+        if abs(float(best) - target_hz) <= 2.5:
+            return f"{target_res}@{float(best):g}Hz"
+    return f"{target_res}@{target_hz:g}Hz"
+
+
+def _build_wlr_randr_args(
+    wlr_bin: str,
+    monitors: list[dict[str, Any]],
+    outputs_cfg: dict[str, dict[str, Any]],
+    target_primary: str,
+    target_layout: str,
+    target_mode: str,
+    target_out: str,
+    explicit_res: str | None,
+    explicit_hz: float | None,
+    explicit_scale: float | None,
+) -> list[str]:
+    ordered = _order_monitors_with_primary(monitors, target_primary)
+    active_mons, disabled_names = _filter_monitors_for_mode(ordered, target_mode)
+    pos_input: list[dict[str, Any]] = []
+    for m in ordered:
+        oc = outputs_cfg.get(m["name"], {})
+        cand_res = str(oc.get("resolution") or m["resolution"])
+        known = set((m.get("hz_by_res") or {}).keys()) | set(m.get("resolutions") or [])
+        eff_res = cand_res if (not known or cand_res in known) else str(m["resolution"])
+        eff_scale = oc.get("scale") if oc.get("scale") not in (None, "") else m.get("scale", 1.0)
+        pos_input.append({"name": m["name"], "resolution": eff_res, "scale": eff_scale})
+    pos_map = {n: (px, py) for n, px, py in compute_monitor_layout_positions(pos_input, target_layout, target_mode, target_primary)}
+
+    cmd_args: list[str] = [wlr_bin]
+    for m in ordered:
+        m_name = str(m["name"])
+        if m_name in disabled_names:
+            if m.get("enabled", True):
+                cmd_args += ["--output", m_name, "--off"]
+            continue
+        oc = outputs_cfg.get(m_name, {})
+        cur_res = str(m.get("resolution") or "1920x1080")
+        cur_hz = m.get("current_hz")
+        cur_scale = float(m.get("scale") or 1.0)
+        was_enabled = bool(m.get("enabled", True))
+        is_edited = bool(target_out and m_name == target_out)
+
+        desired_res = str(oc.get("resolution") or cur_res)
+        known_res = set((m.get("hz_by_res") or {}).keys()) | set(m.get("resolutions") or [])
+        if known_res and desired_res not in known_res:
+            desired_res = cur_res
+        desired_hz_raw = oc.get("refresh_hz")
+        desired_hz = float(desired_hz_raw) if desired_hz_raw not in (None, "") else None
+        desired_scale = float(oc.get("scale")) if oc.get("scale") not in (None, "") else cur_scale
+
+        cmd_args += ["--output", m_name, "--on"]
+
+        # So envia --mode para o monitor editado, reativado ou cujo modo atual diverge do salvo
+        mode_differs = desired_res != cur_res or (
+            desired_hz is not None and (cur_hz is None or abs(float(cur_hz) - desired_hz) > 0.5)
+        )
+        if (is_edited and (explicit_res is not None or explicit_hz is not None)) or not was_enabled or mode_differs:
+            mode_str = _pick_exact_mode_str(m, desired_res, desired_hz)
+            if mode_str:
+                cmd_args += ["--mode", mode_str]
+
+        if (is_edited and explicit_scale is not None) or not was_enabled or abs(cur_scale - desired_scale) > 0.02:
+            cmd_args += ["--scale", f"{desired_scale:g}"]
+
+        if m_name in pos_map:
+            px, py = pos_map[m_name]
+            cmd_args += ["--pos", f"{px},{py}"]
+    return cmd_args
 
 
 def apply_display_cfg(
@@ -942,6 +1049,16 @@ def apply_display_cfg(
         if not (0.5 <= scale_num <= 3.0):
             return False, "Use uma escala entre 0.5 e 3.0."
 
+    # Evita armadilha: se editar explicitamente um monitor desativado pelo modo atual, volta para extend
+    mode_auto_switched = False
+    if mode is None and target_out and monitors:
+        edited_any = target_res is not None or hz_num is not None or scale_num is not None
+        if edited_any:
+            _, cur_disabled = _filter_monitors_for_mode(_order_monitors_with_primary(monitors, target_primary), target_mode)
+            if target_out in cur_disabled:
+                target_mode = "extend"
+                mode_auto_switched = True
+
     if target_out:
         out_entry = dict(outputs_cfg.get(target_out, {}))
         if target_res:
@@ -953,8 +1070,10 @@ def apply_display_cfg(
         if out_entry:
             outputs_cfg[target_out] = out_entry
 
+    # Nunca vaza resolucao/Hz de monitor secundario para as chaves globais do monitor principal
+    prim_info = next((m for m in monitors if m["name"] == target_primary), {})
     prim_cfg = outputs_cfg.get(target_primary, {})
-    top_res = prim_cfg.get("resolution") or target_res or info.get("resolution") or "1920x1080"
+    top_res = prim_cfg.get("resolution") or prim_info.get("resolution") or existing_cfg.get("resolution") or "1920x1080"
     top_hz = prim_cfg.get("refresh_hz") if prim_cfg.get("refresh_hz") not in (None, "") else existing_cfg.get("refresh_hz")
     if target_out == target_primary and hz_num is not None:
         top_hz = hz_num
@@ -980,51 +1099,22 @@ def apply_display_cfg(
         subprocess.run(args, env=ENV, check=False, timeout=8)
 
     applied_live = False
+    wlr_error = ""
     wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
     wenv = _detect_wayland_env()
     if wlr_bin and wenv.get("WAYLAND_DISPLAY") and monitors:
-        ordered = _order_monitors_with_primary(monitors, target_primary)
-        active_mons, disabled_names = _filter_monitors_for_mode(ordered, target_mode)
-        pos_list = compute_monitor_layout_positions(
-            [
-                {
-                    "name": m["name"],
-                    "resolution": outputs_cfg.get(m["name"], {}).get("resolution") or m["resolution"],
-                }
-                for m in ordered
-            ],
-            target_layout,
-            target_mode,
-            target_primary,
+        cmd_args = _build_wlr_randr_args(
+            wlr_bin=wlr_bin,
+            monitors=monitors,
+            outputs_cfg=outputs_cfg,
+            target_primary=target_primary,
+            target_layout=target_layout,
+            target_mode=target_mode,
+            target_out=target_out,
+            explicit_res=target_res,
+            explicit_hz=hz_num,
+            explicit_scale=scale_num,
         )
-        pos_map = {n: (px, py) for n, px, py in pos_list}
-        cmd_args: list[str] = [wlr_bin]
-        for m in ordered:
-            m_name = str(m["name"])
-            if m_name in disabled_names:
-                cmd_args += ["--output", m_name, "--off"]
-                continue
-            oc = outputs_cfg.get(m_name, {})
-            m_res = str(oc.get("resolution") or m["resolution"])
-            m_hz = oc.get("refresh_hz")
-            m_scale = oc.get("scale")
-            cmd_args += ["--output", m_name, "--on"]
-            if m_hz not in (None, ""):
-                hz_f = float(m_hz)
-                cand_rates = (m.get("hz_by_res") or {}).get(m_res) or m.get("refresh_rates") or []
-                mode_str = f"{m_res}@{hz_f:g}Hz"
-                if cand_rates:
-                    best = min(cand_rates, key=lambda v: abs(float(v) - hz_f))
-                    if abs(float(best) - hz_f) <= 2.5:
-                        mode_str = f"{m_res}@{float(best):g}Hz"
-                cmd_args += ["--mode", mode_str]
-            elif target_res and m_name == target_out:
-                cmd_args += ["--mode", m_res]
-            if m_scale not in (None, ""):
-                cmd_args += ["--scale", f"{float(m_scale):g}"]
-            if m_name in pos_map:
-                px, py = pos_map[m_name]
-                cmd_args += ["--pos", f"{px},{py}"]
         if len(cmd_args) > 1:
             res = subprocess.run(
                 cmd_args,
@@ -1034,7 +1124,10 @@ def apply_display_cfg(
                 timeout=6,
                 check=False,
             )
-            applied_live = res.returncode == 0
+            if res.returncode == 0:
+                applied_live = True
+            else:
+                wlr_error = (res.stderr or res.stdout or f"exit {res.returncode}").strip()
 
     parts = []
     if target_out:
@@ -1045,15 +1138,17 @@ def apply_display_cfg(
         parts.append(f"{hz_num:g} Hz")
     if scale_num is not None:
         parts.append(f"{scale_num:g}x")
-    if mode:
+    if mode or mode_auto_switched:
         mode_lbl = {"extend": "Estender", "mirror": "Espelhar", "internal": "Só interna", "external": "Só externa"}
-        parts.append(mode_lbl.get(target_mode, target_mode))
+        parts.append(f"modo: {mode_lbl.get(target_mode, target_mode)}" if mode_auto_switched else mode_lbl.get(target_mode, target_mode))
     if layout:
         lay_lbl = {"above": "acima", "below": "abaixo", "left": "à esquerda", "right": "à direita"}
         parts.append(f"externa {lay_lbl.get(target_layout, target_layout)}")
     if primary:
         parts.append(f"principal: {target_primary}")
     summary = " · ".join(parts) or "Configuração de monitores atualizada"
+    if wlr_error:
+        return False, f"Salvo ({summary}), mas o wlr-randr recusou aplicar ao vivo: {wlr_error}"
     if applied_live:
         return True, f"Aplicado ao vivo: {summary}."
     return True, f"Salvo ({summary}). Será aplicado ao abrir o painel ou a VM."

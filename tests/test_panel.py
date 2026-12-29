@@ -295,6 +295,112 @@ eDP-1 "BOE (eDP-1)"
         self.assertEqual(parsed["DP-1"]["scale"], 1.25)
         self.assertEqual(parsed["DP-1"]["x"], 1920)
         self.assertIn(120.0, parsed["DP-1"]["hz_by_res"]["1920x1080"])
+        self.assertIn((60.0, "59.999001"), parsed["eDP-1"]["raw_hz_by_res"]["1920x1080"])
+
+    def test_scaled_layout_positions(self) -> None:
+        mons = [
+            {"name": "eDP-1", "resolution": "1920x1080", "scale": 1.5},
+            {"name": "DP-1", "resolution": "2560x1440", "scale": 1.0},
+        ]
+        # eDP-1 logico: 1280x720; direita coloca DP-1 em x=1280
+        right = app.compute_monitor_layout_positions(mons, "right")
+        self.assertEqual(right, [("eDP-1", 0, 360), ("DP-1", 1280, 0)])
+
+    def test_build_wlr_randr_args_surgical_and_exact_hz(self) -> None:
+        monitors = [
+            {
+                "name": "eDP-1",
+                "enabled": True,
+                "resolution": "1920x1080",
+                "resolutions": ["1920x1080"],
+                "current_hz": 60.0,
+                "hz_by_res": {"1920x1080": [60.0]},
+                "raw_hz_by_res": {"1920x1080": [(60.0, "59.999001")]},
+                "scale": 1.0,
+            },
+            {
+                "name": "DP-1",
+                "enabled": True,
+                "resolution": "2560x1440",
+                "resolutions": ["2560x1440", "1920x1080"],
+                "current_hz": 60.0,
+                "hz_by_res": {"2560x1440": [60.0], "1920x1080": [120.0, 60.0]},
+                "raw_hz_by_res": {"2560x1440": [(60.0, "60.000000")], "1920x1080": [(120.0, "120.000000"), (60.0, "60.000000")]},
+                "scale": 1.0,
+            },
+        ]
+        # Editando apenas DP-1: nao deve reenviar --mode/--scale para eDP-1
+        outs = {
+            "eDP-1": {"resolution": "1920x1080", "refresh_hz": 60.0, "scale": 1.0},
+            "DP-1": {"resolution": "1920x1080", "refresh_hz": 120.0, "scale": 1.0},
+        }
+        cmd = app._build_wlr_randr_args(
+            "wlr-randr", monitors, outs, "eDP-1", "right", "extend", "DP-1", "1920x1080", 120.0, 1.0
+        )
+        edp_idx = cmd.index("eDP-1")
+        dp_idx = cmd.index("DP-1")
+        edp_slice = cmd[edp_idx:dp_idx]
+        dp_slice = cmd[dp_idx:]
+        self.assertNotIn("--mode", edp_slice)
+        self.assertIn("1920x1080@120.000000Hz", dp_slice)
+
+        # Editando eDP-1: preserva string decimal exata 59.999001Hz
+        cmd2 = app._build_wlr_randr_args(
+            "wlr-randr", monitors, outs, "eDP-1", "right", "extend", "eDP-1", "1920x1080", 60.0, 1.0
+        )
+        self.assertIn("1920x1080@59.999001Hz", cmd2)
+
+    def test_apply_display_cfg_no_leak_auto_extend_and_error(self) -> None:
+        fake_info = {
+            "connector": "eDP-1",
+            "primary": "eDP-1",
+            "resolution": "1920x1080",
+            "monitors": [
+                {
+                    "name": "eDP-1",
+                    "enabled": True,
+                    "resolution": "1920x1080",
+                    "resolutions": ["1920x1080"],
+                    "current_hz": 60.0,
+                    "hz_by_res": {"1920x1080": [60.0]},
+                    "raw_hz_by_res": {"1920x1080": [(60.0, "59.999001")]},
+                    "scale": 1.0,
+                },
+                {
+                    "name": "DP-1",
+                    "enabled": False,
+                    "resolution": "2560x1440",
+                    "resolutions": ["2560x1440", "1920x1080"],
+                    "current_hz": 60.0,
+                    "hz_by_res": {"2560x1440": [60.0], "1920x1080": [120.0, 60.0]},
+                    "raw_hz_by_res": {"2560x1440": [(60.0, "60.000000")], "1920x1080": [(120.0, "120.000000")]},
+                    "scale": 1.0,
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            cfg_dir = Path(td)
+            cfg_file = cfg_dir / "display.json"
+            cfg_file.write_text(
+                json.dumps({"resolution": "1920x1080", "layout": "above", "mode": "internal", "primary": "eDP-1", "outputs": {}}),
+                encoding="utf-8",
+            )
+            fake_run_fail = type("Res", (), {"returncode": 1, "stdout": "", "stderr": "failed to apply configuration"})()
+            with (
+                patch.object(app, "CFG_DIR", cfg_dir),
+                patch.object(app, "DISPLAY_CFG_FILE", cfg_file),
+                patch.object(app, "get_display_info", return_value=fake_info),
+                patch.object(app, "_detect_wayland_env", return_value={"WAYLAND_DISPLAY": "wayland-0"}),
+                patch.object(app.shutil, "which", return_value="/usr/bin/wlr-randr"),
+                patch.object(app.subprocess, "run", return_value=fake_run_fail),
+            ):
+                ok, msg = app.apply_display_cfg("2560x1440", 120.0, output="DP-1", scale=1.0)
+            saved = json.loads(cfg_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["resolution"], "1920x1080")
+            self.assertEqual(saved["mode"], "extend")
+            self.assertEqual(saved["outputs"]["DP-1"]["resolution"], "2560x1440")
+            self.assertFalse(ok)
+            self.assertIn("failed to apply configuration", msg)
 
 
 if __name__ == "__main__":

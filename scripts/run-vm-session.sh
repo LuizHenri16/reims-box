@@ -10,10 +10,52 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
   bash "${SCRIPT_DIR}/configure-display.sh" --apply-hz || true
 fi
-# Exporta REIMS_VGPU_WINDOW_REFRESH_RATE para que o reims-vgpu ofereca os Hz escolhidos ao macOS
+# Exporta REIMS_VGPU_WINDOW_REFRESH_RATE somente quando ha 1 tela ativa ou todas usam o mesmo Hz
+# (evita limitar monitor externo de 120Hz ao Hz de um eDP-1 de 60Hz).
 DISP_CFG="${HOME}/.config/reims-book/display.json"
 if [[ -f "${DISP_CFG}" ]] && command -v python3 >/dev/null 2>&1; then
-  SAVED_HZ="$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read()); v=d.get("refresh_hz"); print(v if v else "")' "${DISP_CFG}" 2>/dev/null || true)"
+  SAVED_HZ="$(python3 - "${DISP_CFG}" <<'PY' 2>/dev/null || true
+import json, re, sys
+from pathlib import Path
+
+d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+mode = str(d.get("mode") or "extend").lower()
+outs = d.get("outputs") if isinstance(d.get("outputs"), dict) else {}
+conns = []
+drm = Path("/sys/class/drm")
+if drm.is_dir():
+    for sf in sorted(drm.glob("card*-*/status")):
+        try:
+            if sf.read_text(encoding="utf-8", errors="ignore").strip() == "connected":
+                conns.append(re.sub(r"^card\d+-", "", sf.parent.name))
+        except OSError:
+            pass
+if mode == "internal":
+    active = [c for c in conns if c.startswith("eDP-")] or conns
+elif mode == "external":
+    active = [c for c in conns if not c.startswith("eDP-")] or conns
+else:
+    active = conns
+
+if len(active) <= 1:
+    name = active[0] if active else str(d.get("primary") or "")
+    oc = outs.get(name) if isinstance(outs.get(name), dict) else {}
+    v = oc.get("refresh_hz") if oc.get("refresh_hz") not in (None, "") else d.get("refresh_hz")
+    if v not in (None, ""):
+        print(v)
+else:
+    hzs = []
+    for name in active:
+        oc = outs.get(name) if isinstance(outs.get(name), dict) else {}
+        v = oc.get("refresh_hz") if oc.get("refresh_hz") not in (None, "") else (d.get("refresh_hz") if name == d.get("primary") else None)
+        if v in (None, ""):
+            hzs = []
+            break
+        hzs.append(round(float(v), 1))
+    if hzs and len(set(hzs)) == 1:
+        print(hzs[0])
+PY
+)"
   if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
     export REIMS_VGPU_WINDOW_REFRESH_RATE="${SAVED_HZ}"
     echo "==> REIMS_VGPU_WINDOW_REFRESH_RATE=${REIMS_VGPU_WINDOW_REFRESH_RATE}"
