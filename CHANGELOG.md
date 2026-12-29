@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Adicionado
+- **Splash silencioso completo (boot + shutdown):** `scripts/install-plymouth-theme.sh` configura `ShowDelay=0` no Plymouth, suprime mensagens de texto sobre o ícone pulsante, aplica `ShowStatus=no` / `LogLevel=err` no systemd, remove cursor piscando (`vt.global_cursor_default=0`) e silencia mensagens `"Loading Linux / initial ramdisk"` do GRUB.
 - **Boot Picker horizontal UEFI (`rEFInd`):** `scripts/install-refind-theme.sh` + `scripts/generate-refind-assets.py` (stdlib pura) agora são o padrão em sistemas UEFI no `scripts/setup-all.sh` (com `--hide-grub`), substituindo o ícone do Debian pelo **ReimsBox** e exibindo **Windows**, **Ubuntu** e outras distros lado a lado (GRUB permanece apenas como fallback Legacy/BIOS).
 - **Página "Apps" na sidebar do painel web (`panel/app.py`, `panel/static/`):** catálogo offline para instalar/atualizar utilitários nativos macOS pela rede local (`GET /api/apps`, `/api/apps/battery/install.sh` e `/api/apps/battery/ReimsBattery.swift`), já trazendo o **ReimsBox Battery**.
 - **Indicador nativo de bateria na barra de menus do macOS (`macos/ReimsBattery.swift` + `macos/install-battery-menubar.sh`):** app leve em Swift/AppKit (`~10 MB` RAM) que consulta `GET /api/battery` no host Debian, exibe ícone SF Symbols + `%` + saúde + limite de carga (`80%` / `85%` / `100%`) + perfil térmico e **se oculta automaticamente** em desktops sem bateria.

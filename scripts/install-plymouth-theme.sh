@@ -77,23 +77,55 @@ Window.SetBackgroundBottomColor(0.078, 0.082, 0.090);
 logo.image = Image("logo.png");
 logo.sprite = Sprite(logo.image);
 logo.sprite.SetX(Window.GetWidth() / 2 - logo.image.GetWidth() / 2);
-logo.sprite.SetY(Window.GetHeight() / 2 - logo.image.GetHeight() / 2 - 12);
+logo.sprite.SetY(Window.GetHeight() / 2 - logo.image.GetHeight() / 2);
 
 progress = 0;
 fun refresh_callback () {
   progress++;
-  pulse = 0.72 + 0.28 * Math.Sin(progress * 0.09);
+  pulse = 0.62 + 0.38 * Math.Sin(progress * 0.10);
   logo.sprite.SetOpacity(pulse);
 }
 Plymouth.SetRefreshFunction(refresh_callback);
+
+# Esconde qualquer texto de status/mensagem sobre o icone (boot e shutdown)
+fun message_callback (text) {
+}
+Plymouth.SetMessageFunction(message_callback);
+Plymouth.SetUpdateStatusFunction(message_callback);
 EOF
 
-echo "==> [4/4] Ativando tema 'reimsbox' e adicionando 'splash' ao GRUB..."
+echo "==> [4/4] Configurando boot e shutdown silenciosos (zero texto e zero cursor piscando)..."
+# Plymouth imediato (sem atraso de 5s)
+sudo mkdir -p /etc/plymouth
+sudo tee /etc/plymouth/plymouthd.conf >/dev/null <<'EOF'
+[Daemon]
+Theme=reimsbox
+ShowDelay=0
+DeviceTimeout=8
+EOF
+
+# Silencia status do systemd durante boot e desligamento
+sudo mkdir -p /etc/systemd/system.conf.d
+sudo tee /etc/systemd/system.conf.d/99-reimsbox-silent.conf >/dev/null <<'EOF'
+[Manager]
+ShowStatus=no
+LogLevel=err
+EOF
+
+# Parametros silenciosos no kernel (sem cursor '_', sem logs, sem mensagens de fsck/udev/systemd)
+SILENT_ARGS="quiet splash loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_level=0 rd.udev.log_level=0 vt.global_cursor_default=0 fsck.mode=auto fsck.repair=yes"
 if [[ -f /etc/default/grub ]]; then
-  if ! grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=.*splash' /etc/default/grub; then
-    sudo sed -i -E 's/^(GRUB_CMDLINE_LINUX_DEFAULT="[^"]*)"/\1 splash"/' /etc/default/grub
-    sudo update-grub || true
+  if sudo grep -qE '^#?GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub; then
+    sudo sed -i -E "s|^#?GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"${SILENT_ARGS}\"|" /etc/default/grub
+  else
+    echo "GRUB_CMDLINE_LINUX_DEFAULT=\"${SILENT_ARGS}\"" | sudo tee -a /etc/default/grub >/dev/null
   fi
+  # Remove texto "Loading Linux ... / Loading initial ramdisk ..." do GRUB
+  if [[ -f /etc/grub.d/10_linux ]]; then
+    sudo sed -i -E 's/^[[:space:]]*echo[[:space:]]+"\$\(gettext_printf "Loading /# [ReimsBox] echo Loading /' /etc/grub.d/10_linux || true
+    sudo sed -i -E 's/^[[:space:]]*echo[[:space:]]+"\$\(gettext "Loading /# [ReimsBox] echo Loading /' /etc/grub.d/10_linux || true
+  fi
+  sudo update-grub || true
 fi
 
 sudo plymouth-set-default-theme -R reimsbox || {
@@ -101,4 +133,4 @@ sudo plymouth-set-default-theme -R reimsbox || {
   exit 0
 }
 
-echo "Splash de boot 'reimsbox' instalado com sucesso!"
+echo "Splash silencioso 'reimsbox' (boot + shutdown) instalado com sucesso!"
