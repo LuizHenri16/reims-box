@@ -1712,6 +1712,11 @@ cat > "${{APP_DIR}}/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>ReimsBox Battery</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key><true/>
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>
 </dict>
 </plist>
 PLIST
