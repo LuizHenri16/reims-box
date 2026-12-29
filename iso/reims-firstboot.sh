@@ -62,20 +62,57 @@ printf "  ${C_DIM}Host: $(hostname) · ${HOST_DESC}${C_RESET}\n"
 printf "  ${C_DIM}Log detalhado: ${LOG}${C_RESET}\n"
 echo ""
 
+STAGE_RESULTS_FILE="${STAGE_DIR}/results.jsonl"
+: > "${STAGE_RESULTS_FILE}"
+
 write_state_json() {
   local status="$1"
   local failed_stage="${2:-}"
-  python3 - "${STATE_JSON}" "${status}" "${failed_stage}" "${LOG}" <<'PY' >/dev/null 2>&1 || true
+  local phase="${3:-online}"
+  python3 - "${STATE_JSON}" "${status}" "${failed_stage}" "${phase}" "${LOG}" "${STAGE_RESULTS_FILE}" <<'PY' >/dev/null 2>&1 || true
 import datetime, json, sys
-path, status, failed_stage, log_path = sys.argv[1:5]
+from pathlib import Path
+path, status, failed_stage, phase, log_path, results_path = sys.argv[1:7]
+stages = []
+if Path(results_path).is_file():
+    for line in Path(results_path).read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            stages.append(json.loads(line))
+        except ValueError:
+            pass
 payload = {
     "status": status,
+    "phase": phase,
     "failed_stage": failed_stage or None,
     "log": log_path,
-    "updated_at": datetime.datetime.utcnow().isoformat() + "Z",
+    "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    "stages": stages,
 }
 with open(path, "w", encoding="utf-8") as fh:
-    json.dump(payload, fh, indent=2)
+    json.dump(payload, fh, indent=2, ensure_ascii=False)
+PY
+}
+
+record_stage_result() {
+  local key="$1"
+  local label="$2"
+  local st="$3"
+  local secs="$4"
+  local rc="$5"
+  python3 - "${STAGE_RESULTS_FILE}" "${key}" "${label}" "${st}" "${secs}" "${rc}" <<'PY' >/dev/null 2>&1 || true
+import json, sys
+path, key, label, st, secs, rc = sys.argv[1:7]
+with open(path, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({
+        "key": key,
+        "label": label,
+        "status": st,
+        "seconds": int(secs),
+        "exit_code": int(rc),
+    }, ensure_ascii=False) + "\n")
 PY
 }
 
@@ -120,14 +157,17 @@ run_stage_ui() {
 
   if [[ "${rc}" -eq 0 ]]; then
     touch "${flag}"
+    record_stage_result "${key}" "${label}" "ok" "${total_s}" "${rc}"
     printf "\r\033[2K  ${C_MINT}[${ICON_OK}]${C_RESET} %s ${C_DIM}(%ss)${C_RESET}\n" "${label}" "${total_s}"
     return 0
   elif [[ "${fatal}" -eq 0 ]]; then
+    record_stage_result "${key}" "${label}" "warn" "${total_s}" "${rc}"
     printf "\r\033[2K  ${C_AMBER}[${ICON_WARN}]${C_RESET} %s ${C_DIM}(aviso, exit %d — veja o log)${C_RESET}\n" "${label}" "${rc}"
     return 0
   else
+    record_stage_result "${key}" "${label}" "failed" "${total_s}" "${rc}"
     printf "\r\033[2K  ${C_CORAL}[${ICON_ERR}]${C_RESET} %s ${C_DIM}(falhou, exit %d)${C_RESET}\n" "${label}" "${rc}"
-    write_state_json "failed" "${key}"
+    write_state_json "failed" "${key}" "online-failed"
     return "${rc}"
   fi
 }
@@ -174,7 +214,7 @@ echo ""
 if [[ "${OVERALL_OK}" -eq 1 ]]; then
   rm -f "${FAILED_MARKER}"
   touch "${MARKER}"
-  write_state_json "done" ""
+  write_state_json "done" "" "online-done"
   printf "  ${C_MINT}${C_BOLD}Configuração concluída com sucesso!${C_RESET}\n"
   printf "  ${C_DIM}No próximo boot, o Painel Visual (reimsbox-panel) abre direto.${C_RESET}\n"
   printf "  ${C_DIM}Troque a senha padrão com:${C_RESET} ${C_BOLD}passwd${C_RESET}\n"

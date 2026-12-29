@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 ### Adicionado
+- **Testes automatizados & CI expandido (`tests/test_panel.py`, `.github/workflows/ci.yml`):** testes unitários em stdlib para parser **EDID** (base/CTA-861), `list_vms_structured`, `update_vm_toml`, `get_setup_state`, `build_apps_catalog` e `get_host_health`, além de compilação de todos os `.py` e build check de `macos/ReimsBattery.swift` em `macos-latest`.
+- **Painel de diagnóstico de setup (`GET /api/system/state`):** card **Diagnóstico de Setup (First-Boot)** na aba **Sistema** exibindo status geral, cada etapa com duração/badge e log em caso de erro ou aviso.
+- **First-boot em 2 fases claras (`iso/preseed.cfg` + `iso/reims-firstboot.sh`):** Fase 1 offline no `preseed` (`zram`, `journald`, GRUB e `state.json` inicial) e Fase 2 online com registro detalhado por etapa (`stages[]`) em `/var/lib/reimsbox/state.json`.
+### Corrigido
+- **Parser EDID restaurado na `main`:** `_parse_dtd` / `_parse_edid_modes` (que havia ficado em commit pós-merge do PR #2) reintegrado em `panel/app.py` + `rates_source` em `panel/static/app.js`.
 - **Splash silencioso completo (boot + shutdown):** `scripts/install-plymouth-theme.sh` configura `ShowDelay=0` no Plymouth, suprime mensagens de texto sobre o ícone pulsante, aplica `ShowStatus=no` / `LogLevel=err` no systemd, remove cursor piscando (`vt.global_cursor_default=0`) e silencia mensagens `"Loading Linux / initial ramdisk"` do GRUB.
 - **Boot Picker horizontal UEFI (`rEFInd`):** `scripts/install-refind-theme.sh` + `scripts/generate-refind-assets.py` (stdlib pura) agora são o padrão em sistemas UEFI no `scripts/setup-all.sh` (com `--hide-grub`), substituindo o ícone do Debian pelo **ReimsBox** e exibindo **Windows**, **Ubuntu** e outras distros lado a lado (GRUB permanece apenas como fallback Legacy/BIOS).
 - **Página "Apps" na sidebar do painel web (`panel/app.py`, `panel/static/`):** catálogo offline para instalar/atualizar utilitários nativos macOS pela rede local (`GET /api/apps`, `/api/apps/battery/install.sh` e `/api/apps/battery/ReimsBattery.swift`), já trazendo o **ReimsBox Battery**.

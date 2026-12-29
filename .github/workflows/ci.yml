@@ -19,7 +19,17 @@ jobs:
 
       - name: Check Python syntax
         run: |
-          python3 -m py_compile panel/app.py scripts/reimsbox-cli.py
+          python3 -m py_compile \
+            panel/app.py \
+            scripts/reimsbox-cli.py \
+            scripts/panel-kiosk.py \
+            scripts/generate-refind-assets.py \
+            iso/reims-installer-assets.py \
+            tests/test_panel.py
+
+      - name: Run Python unit tests
+        run: |
+          python3 -m unittest discover -s tests -v
 
       - name: Check LF line endings
         run: |
@@ -29,7 +39,7 @@ jobs:
           for p in Path(".").rglob("*"):
               if ".git" in p.parts or not p.is_file():
                   continue
-              if p.suffix in {".sh", ".py", ".service", ".cfg", ".md", ".svg", ".yml", ".yaml"}:
+              if p.suffix in {".sh", ".py", ".service", ".cfg", ".md", ".svg", ".yml", ".yaml", ".js", ".css", ".html", ".swift"}:
                   if b"\r" in p.read_bytes():
                       bad.append(str(p))
           if bad:
@@ -46,3 +56,14 @@ jobs:
               ET.parse(svg)
               print(f"OK: {svg}")
           PY
+
+  build-macos-battery:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile ReimsBattery.swift
+        run: |
+          swiftc -O -framework Cocoa macos/ReimsBattery.swift -o /tmp/ReimsBoxBattery
+          ls -lh /tmp/ReimsBoxBattery

@@ -42,7 +42,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
           <span class="lbl">Apps</span>
         </button>
-        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); loadDisplay(); checkUpdate(false); loadWifi(false)" title="Sistema & Atualizações">
+        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); loadDisplay(); loadSetupState(); checkUpdate(false); loadWifi(false)" title="Sistema & Atualizações">
           <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           <span class="lbl">Sistema</span>
         </button>
@@ -696,6 +696,22 @@
             <div class="note" style="margin-top:10px;font-size:.78rem;color:var(--muted)">
               Com <strong>Painel Visual</strong>, o ReimsBox abre em tela cheia sem precisar de celular ou terminal.
             </div>
+          </div>
+
+          <div class="card card-wide">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Diagnóstico de Setup (First-Boot)</h2>
+                <p class="card-sub" id="setupStateSub">Verificando etapas da instalação inicial...</p>
+              </div>
+              <div class="btn-row" style="gap:8px">
+                <span class="status-pill" id="setupStatePill"><span class="dot"></span><span id="setupStateBadge">-</span></span>
+                <button class="btn sm" onclick="withLoading(this, loadSetupState)">Atualizar</button>
+                <button class="btn primary sm" onclick="withLoading(this, runHostRepair)">Reparar tudo</button>
+              </div>
+            </div>
+            <div id="setupStagesList" style="display:grid;gap:8px;margin-bottom:10px"></div>
+            <pre id="setupLogTail" class="log" style="display:none;max-height:170px;font-size:.73rem;margin:8px 0 0"></pre>
           </div>
 
           <div class="card">

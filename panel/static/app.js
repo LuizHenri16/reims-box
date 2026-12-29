@@ -257,6 +257,52 @@ async function connectWifi() {
   loadWifi(false);
 }
 
+async function loadSetupState() {
+  const list = document.getElementById('setupStagesList');
+  const sub = document.getElementById('setupStateSub');
+  const pill = document.getElementById('setupStatePill');
+  const badge = document.getElementById('setupStateBadge');
+  const logEl = document.getElementById('setupLogTail');
+  if (!list || !sub || !pill || !badge) return;
+  try {
+    const r = await fetch('/api/system/state');
+    const d = await r.json();
+    const st = String(d.status || 'manual');
+    const map = {
+      done: ['ok', 'Concluído'],
+      failed: ['err', 'Com erro'],
+      manual: ['', 'Manual / Pré-v1.2'],
+    };
+    const [cls, txt] = map[st] || (st.startsWith('running:') ? ['warn', 'Em andamento'] : ['', st]);
+    pill.className = 'status-pill' + (cls ? ' ' + cls : '');
+    badge.textContent = txt;
+    sub.textContent = d.updated_at
+      ? `Fase: ${d.phase || '-'} · Atualizado: ${String(d.updated_at).replace('T', ' ').slice(0, 19)}`
+      : `Fase: ${d.phase || 'manual'} · Log: ${d.log_path || '-'}`;
+    const stages = d.stages || [];
+    list.innerHTML = stages.map(s => {
+      const sCls = s.status === 'ok' ? 'ok' : (s.status === 'failed' ? 'err' : (s.status === 'warn' ? 'warn' : ''));
+      const sTxt = s.status === 'ok' ? 'OK' : (s.status === 'failed' ? 'Falha' : (s.status === 'warn' ? 'Aviso' : 'Pendente'));
+      const timeTxt = s.seconds != null ? ` · ${s.seconds}s` : '';
+      return `
+        <div class="snap-item">
+          <span><strong>${esc(s.label)}</strong><span style="color:var(--muted);font-size:.75rem">${esc(timeTxt)}</span></span>
+          <span class="mini-badge ${sCls}">${sTxt}</span>
+        </div>`;
+    }).join('');
+    if (logEl) {
+      if (d.log_tail && (st === 'failed' || stages.some(s => s.status === 'warn' || s.status === 'failed'))) {
+        logEl.style.display = 'block';
+        logEl.textContent = d.log_tail;
+      } else {
+        logEl.style.display = 'none';
+      }
+    }
+  } catch (e) {
+    sub.textContent = 'Não foi possível ler o estado do setup.';
+  }
+}
+
 async function loadApps() {
   const box = document.getElementById('appsGrid');
   if (!box) return;
@@ -346,9 +392,13 @@ async function loadDisplay() {
         return `<option value="${hz}" data-res="${esc(res)}" ${selected}>${esc(res)} @ ${hz} Hz</option>`;
       }).join('');
       if (note) {
-        note.textContent = d.wayland_active
-          ? 'Sessão Wayland ativa — alterações são aplicadas imediatamente via wlr-randr.'
-          : 'A taxa escolhida será aplicada automaticamente ao abrir o painel ou a VM.';
+        if (d.wayland_active) {
+          note.textContent = 'Sessão Wayland ativa (wlr-randr) — alterações são aplicadas imediatamente.';
+        } else if (d.rates_source === 'edid') {
+          note.textContent = 'Taxas lidas direto do EDID do monitor — a taxa escolhida será aplicada automaticamente ao abrir o painel ou a VM.';
+        } else {
+          note.textContent = 'A taxa escolhida será aplicada automaticamente ao abrir o painel ou a VM.';
+        }
       }
     } else {
       sel.innerHTML = `<option value="" data-res="${esc(res)}">${esc(res)} (taxa automática)</option>`;
@@ -418,6 +468,7 @@ async function doLogin() {
   refresh();
   loadGpuIcds();
 loadDisplay();
+loadSetupState();
 }
 
 async function setPin() {
@@ -1203,5 +1254,6 @@ async function runReimsUpdate(withReims = false) {
 refresh();
 loadGpuIcds();
 loadDisplay();
+loadSetupState();
 checkUpdate(false);
 startTimer();

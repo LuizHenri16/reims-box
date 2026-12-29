@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Unit tests for ReimsBox panel backend helpers (stdlib unittest)."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "panel"))
+
+import app  # noqa: E402
+
+
+def _make_dtd(pclk_10khz: int, h_act: int, h_blk: int, v_act: int, v_blk: int) -> bytes:
+    b = bytearray(18)
+    b[0] = pclk_10khz & 0xFF
+    b[1] = (pclk_10khz >> 8) & 0xFF
+    b[2] = h_act & 0xFF
+    b[3] = h_blk & 0xFF
+    b[4] = ((h_act >> 8) << 4) | (h_blk >> 8)
+    b[5] = v_act & 0xFF
+    b[6] = v_blk & 0xFF
+    b[7] = ((v_act >> 8) << 4) | (v_blk >> 8)
+    return bytes(b)
+
+
+class TestEdidParser(unittest.TestCase):
+    def test_base_dtd_and_range_limit(self) -> None:
+        edid = bytearray(128)
+        edid[0:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
+        edid[54:72] = _make_dtd(14850, 1920, 280, 1080, 45)  # 1920x1080 @ 60Hz
+        edid[72:76] = b"\x00\x00\x00\xfd"
+        edid[76] = 0
+        edid[77] = 48
+        edid[78] = 180
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            tf.write(edid)
+            p = Path(tf.name)
+        try:
+            rates, max_v = app._parse_edid_modes(p)
+        finally:
+            p.unlink(missing_ok=True)
+        self.assertEqual(rates.get("1920x1080"), [60.0])
+        self.assertEqual(max_v, 180)
+
+    def test_cta861_extension_dtd(self) -> None:
+        edid = bytearray(256)
+        edid[0:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
+        edid[126] = 1  # 1 extension block
+        # CTA-861 block at offset 128
+        edid[128] = 0x02
+        edid[129] = 0x03
+        edid[130] = 4  # DTDs start at offset 4 within extension
+        # 2560x1440 @ 144Hz approx (pclk = 586.00 MHz -> 58600)
+        edid[132:150] = _make_dtd(58600, 2560, 160, 1440, 56)
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            tf.write(edid)
+            p = Path(tf.name)
+        try:
+            rates, _ = app._parse_edid_modes(p)
+        finally:
+            p.unlink(missing_ok=True)
+        self.assertIn("2560x1440", rates)
+        self.assertTrue(any(140.0 <= hz <= 148.0 for hz in rates["2560x1440"]))
+
+    def test_invalid_edid_returns_empty(self) -> None:
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            tf.write(b"not-an-edid")
+            p = Path(tf.name)
+        try:
+            rates, max_v = app._parse_edid_modes(p)
+        finally:
+            p.unlink(missing_ok=True)
+        self.assertEqual(rates, {})
+        self.assertIsNone(max_v)
+
+
+class TestVmHelpers(unittest.TestCase):
+    def test_list_and_update_vm_toml(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            vms_dir = Path(td)
+            mac_dir = vms_dir / "mac"
+            mac_dir.mkdir(parents=True)
+            cfg = mac_dir / "vm.toml"
+            cfg.write_text(
+                '[vm]\nprofile = "sequoia"\ncpus = 6\nmemory_mib = 10240\n\n[display]\nresolution = "1920x1080"\nborderless = true\n',
+                encoding="utf-8",
+            )
+            with patch.object(app, "VMS_DIR", vms_dir):
+                vms = app.list_vms_structured("mac: running, pid 1234")
+                self.assertEqual(len(vms), 1)
+                self.assertEqual(vms[0]["name"], "mac")
+                self.assertTrue(vms[0]["running"])
+                if app.tomllib is not None:
+                    self.assertEqual(vms[0]["cpus"], 6)
+                    self.assertEqual(vms[0]["memory"], "10 GB")
+                    self.assertEqual(vms[0]["resolution"], "1920x1080")
+                    self.assertTrue(vms[0]["borderless"])
+
+                ok, _ = app.update_vm_toml("mac", cpus=8, ram_gb=12, resolution="2560x1440", borderless=False)
+                self.assertTrue(ok)
+                updated = cfg.read_text(encoding="utf-8")
+                self.assertIn("cpus = 8", updated)
+                self.assertIn("memory_mib = 12288", updated)
+                self.assertIn('resolution = "2560x1440"', updated)
+                self.assertIn("borderless = false", updated)
+
+
+class TestSetupStateAndApps(unittest.TestCase):
+    def test_get_setup_state_from_json(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state_file = root / "state.json"
+            stages_dir = root / "stages"
+            stages_dir.mkdir()
+            done_marker = root / "firstboot.done"
+            fail_marker = root / "firstboot.failed"
+            log_file = root / "firstboot.log"
+            state_file.write_text(
+                json.dumps(
+                    {
+                        "status": "done",
+                        "phase": "online-done",
+                        "stages": [
+                            {"key": "00-network", "label": "Rede", "status": "ok", "seconds": 2, "exit_code": 0},
+                            {"key": "01-install", "label": "Install", "status": "ok", "seconds": 95, "exit_code": 0},
+                            {"key": "02-setup-all", "label": "Setup", "status": "warn", "seconds": 12, "exit_code": 1},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            log_file.write_text("line1\nline2\n", encoding="utf-8")
+            with (
+                patch.object(app, "SETUP_STATE_FILE", state_file),
+                patch.object(app, "SETUP_STAGES_DIR", stages_dir),
+                patch.object(app, "FIRSTBOOT_DONE_MARKER", done_marker),
+                patch.object(app, "FIRSTBOOT_FAILED_MARKER", fail_marker),
+                patch.object(app, "FIRSTBOOT_LOG_FILE", log_file),
+            ):
+                st = app.get_setup_state()
+            self.assertEqual(st["status"], "done")
+            self.assertEqual(st["phase"], "online-done")
+            self.assertEqual(len(st["stages"]), 3)
+            self.assertEqual(st["stages"][2]["status"], "warn")
+            self.assertIn("line2", st["log_tail"])
+
+    def test_get_setup_state_manual_default(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with (
+                patch.object(app, "SETUP_STATE_FILE", root / "missing.json"),
+                patch.object(app, "SETUP_STAGES_DIR", root / "stages"),
+                patch.object(app, "FIRSTBOOT_DONE_MARKER", root / "missing.done"),
+                patch.object(app, "FIRSTBOOT_FAILED_MARKER", root / "missing.failed"),
+                patch.object(app, "FIRSTBOOT_LOG_FILE", root / "missing.log"),
+            ):
+                st = app.get_setup_state()
+            self.assertEqual(st["status"], "manual")
+            self.assertEqual(len(st["stages"]), 3)
+
+    def test_apps_catalog(self) -> None:
+        apps_bat = app.build_apps_catalog("10.0.2.2:8088", bat_present=True)
+        self.assertEqual(len(apps_bat), 1)
+        self.assertEqual(apps_bat[0]["id"], "reimsbox-battery")
+        self.assertTrue(apps_bat[0]["available_for_host"])
+        self.assertIn("http://10.0.2.2:8088/api/apps/battery/install.sh", apps_bat[0]["install_cmd"])
+
+        apps_desk = app.build_apps_catalog("192.168.1.10:8088", bat_present=False)
+        self.assertFalse(apps_desk[0]["available_for_host"])
+
+    def test_host_health_keys(self) -> None:
+        health = app.get_host_health()
+        labels = [h["label"] for h in health]
+        for expected in ("KVM", "udmabuf", "Vulkan", "PipeWire", "zram", "NM"):
+            self.assertIn(expected, labels)
+
+
+if __name__ == "__main__":
+    unittest.main()

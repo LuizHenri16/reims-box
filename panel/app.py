@@ -48,6 +48,11 @@ MIC_STATE_FILE = CFG_DIR / "audio-mic.json"
 AUTH_FILE = CFG_DIR / "panel-auth.json"
 VK_ICD_FILE = CFG_DIR / "vulkan-icd"
 DISPLAY_CFG_FILE = CFG_DIR / "display.json"
+SETUP_STATE_FILE = Path("/var/lib/reimsbox/state.json")
+SETUP_STAGES_DIR = Path("/var/lib/reimsbox/stages")
+FIRSTBOOT_DONE_MARKER = Path("/var/lib/reims-book-firstboot.done")
+FIRSTBOOT_FAILED_MARKER = Path("/var/lib/reims-book-firstboot.failed")
+FIRSTBOOT_LOG_FILE = Path("/var/log/reims-book-firstboot.log")
 PIPEWIRE_EQ_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "99-reimsbox-eq.conf"
 PIPEWIRE_MIC_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "98-reimsbox-mic.conf"
 PIPEWIRE_LATENCY_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "10-reimsbox-lowlatency.conf"
@@ -154,6 +159,99 @@ def get_disk_info() -> dict[str, Any]:
         return {"total_gb": 0, "used_gb": 0, "free_gb": 0, "pct": 0}
 
 
+def build_apps_catalog(host_hdr: str, bat_present: bool) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "reimsbox-battery",
+            "name": "ReimsBox Battery",
+            "version": "1.0.0",
+            "platform": "macOS 13+",
+            "badge": "Notebook" if bat_present else "Oculta em desktop",
+            "available_for_host": bat_present,
+            "desc": "Indicador nativo na barra de menus do macOS (Swift + SF Symbols) com %, saúde, limite de carga (80/85/100%) e perfil térmico. Se oculta automaticamente em desktops sem bateria.",
+            "install_cmd": f"curl -fsSL http://{host_hdr}/api/apps/battery/install.sh | bash",
+            "download_url": "/api/apps/battery/install.sh",
+        }
+    ]
+
+
+def get_setup_state() -> dict[str, Any]:
+    known_stages = [
+        ("00-network", "Conectividade de rede"),
+        ("01-install", "Sistema base, kernel 7.3+, GPU e reims-ctl"),
+        ("02-setup-all", "Áudio, monitor/Hz, Wi-Fi (NM), rEFInd e Plymouth"),
+    ]
+    raw_state: dict[str, Any] = {}
+    if SETUP_STATE_FILE.is_file():
+        try:
+            loaded = json.loads(SETUP_STATE_FILE.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(loaded, dict):
+                raw_state = loaded
+        except (OSError, ValueError):
+            pass
+
+    done_flag = FIRSTBOOT_DONE_MARKER.is_file()
+    failed_reason = ""
+    if FIRSTBOOT_FAILED_MARKER.is_file():
+        try:
+            failed_reason = FIRSTBOOT_FAILED_MARKER.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            failed_reason = "failed"
+
+    stage_map: dict[str, dict[str, Any]] = {}
+    for s in raw_state.get("stages", []) if isinstance(raw_state.get("stages"), list) else []:
+        if isinstance(s, dict) and s.get("key"):
+            stage_map[str(s["key"])] = s
+
+    stages: list[dict[str, Any]] = []
+    for key, label in known_stages:
+        item = dict(stage_map.get(key, {}))
+        status = str(item.get("status") or "")
+        if not status:
+            if (SETUP_STAGES_DIR / f"{key}.done").is_file() or done_flag:
+                status = "ok"
+            elif raw_state.get("failed_stage") == key:
+                status = "failed"
+            else:
+                status = "pending"
+        stages.append(
+            {
+                "key": key,
+                "label": str(item.get("label") or label),
+                "status": status,
+                "seconds": item.get("seconds"),
+                "exit_code": item.get("exit_code"),
+            }
+        )
+
+    overall = str(raw_state.get("status") or "")
+    if not overall:
+        if done_flag:
+            overall = "done"
+        elif failed_reason:
+            overall = "failed"
+        else:
+            overall = "manual"
+
+    log_tail = ""
+    if FIRSTBOOT_LOG_FILE.is_file():
+        try:
+            lines = FIRSTBOOT_LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+            log_tail = "\n".join(lines[-25:])
+        except OSError:
+            pass
+
+    return {
+        "status": overall,
+        "phase": raw_state.get("phase") or ("online-done" if done_flag else "unknown"),
+        "failed_stage": raw_state.get("failed_stage") or (failed_reason or None),
+        "updated_at": raw_state.get("updated_at"),
+        "log_path": str(FIRSTBOOT_LOG_FILE),
+        "log_tail": log_tail,
+        "stages": stages,
+    }
+
+
 def get_host_health() -> list[dict[str, Any]]:
     rel = platform.release()
     m = re.match(r"^(\d+)\.(\d+)", rel)
@@ -243,6 +341,97 @@ def _load_display_cfg() -> dict[str, Any]:
         return {}
 
 
+def _parse_dtd(block: bytes) -> tuple[str, float] | None:
+    if len(block) < 18:
+        return None
+    pclk_10khz = block[0] | (block[1] << 8)
+    if pclk_10khz == 0:
+        return None
+    h_active = block[2] | ((block[4] & 0xF0) << 4)
+    h_blank = block[3] | ((block[4] & 0x0F) << 8)
+    v_active = block[5] | ((block[7] & 0xF0) << 4)
+    v_blank = block[6] | ((block[7] & 0x0F) << 8)
+    if h_active < 640 or v_active < 480:
+        return None
+    total = (h_active + h_blank) * (v_active + v_blank)
+    if total <= 0:
+        return None
+    hz = (pclk_10khz * 10000.0) / total
+    if not (24.0 <= hz <= 500.0):
+        return None
+    return f"{h_active}x{v_active}", round(hz, 2)
+
+
+def _parse_edid_modes(edid_path: Path) -> tuple[dict[str, list[float]], int | None]:
+    """Extrai taxas de atualizacao (Hz) do EDID binario (base + CTA-861 + DisplayID) sem deps externas."""
+    hz_by_res: dict[str, list[float]] = {}
+    max_vfreq: int | None = None
+    try:
+        data = edid_path.read_bytes()
+    except OSError:
+        return hz_by_res, max_vfreq
+    if len(data) < 128 or data[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+        return hz_by_res, max_vfreq
+
+    def _add(res: str, hz: float) -> None:
+        if abs(hz - round(hz)) <= 0.15:
+            hz = float(round(hz))
+        lst = hz_by_res.setdefault(res, [])
+        if all(abs(existing - hz) > 0.25 for existing in lst):
+            lst.append(hz)
+
+    for off in (54, 72, 90, 108):
+        desc = data[off : off + 18]
+        if desc[:3] == b"\x00\x00\x00" and desc[3] == 0xFD:
+            max_v = desc[6]
+            if desc[4] & 0x02:
+                max_v += 255
+            if 30 <= max_v <= 500:
+                max_vfreq = max(max_vfreq or 0, int(max_v))
+            continue
+        parsed = _parse_dtd(desc)
+        if parsed:
+            _add(*parsed)
+
+    num_ext = data[126]
+    for i in range(1, num_ext + 1):
+        base = i * 128
+        if base + 128 > len(data):
+            break
+        ext = data[base : base + 128]
+        if ext[0] == 0x02:
+            dtd_start = ext[2]
+            if 4 <= dtd_start <= 110:
+                pos = dtd_start
+                while pos + 18 <= 127:
+                    parsed = _parse_dtd(ext[pos : pos + 18])
+                    if parsed:
+                        _add(*parsed)
+                    pos += 18
+        elif ext[0] == 0x70:
+            pos = 5
+            end = min(127, 5 + ext[2])
+            while pos + 3 <= end:
+                tag = ext[pos]
+                blen = ext[pos + 2]
+                if tag == 0x03 and blen >= 20:
+                    for d_off in range(pos + 3, pos + 3 + blen - 19, 20):
+                        t = ext[d_off : d_off + 20]
+                        pclk = (t[0] | (t[1] << 8) | (t[2] << 16)) + 1
+                        h_act = (t[4] | (t[5] << 8)) + 1
+                        h_blk = (t[6] | (t[7] << 8)) + 1
+                        v_act = (t[12] | (t[13] << 8)) + 1
+                        v_blk = (t[14] | (t[15] << 8)) + 1
+                        total = (h_act + h_blk) * (v_act + v_blk)
+                        if h_act >= 640 and v_act >= 480 and total > 0:
+                            hz = (pclk * 10000.0) / total
+                            if 24.0 <= hz <= 500.0:
+                                _add(f"{h_act}x{v_act}", round(hz, 2))
+                pos += 3 + blen
+
+    return hz_by_res, max_vfreq
+
+
 def _detect_wayland_env() -> dict[str, str]:
     env = ENV.copy()
     if env.get("WAYLAND_DISPLAY"):
@@ -319,6 +508,25 @@ def get_display_info() -> dict[str, Any]:
                             current_hz = hz_val
 
     rates = sorted(hz_by_res.get(target_res) or hz_by_res.get(native_res) or [], reverse=True)
+    source = "wlr-randr" if rates else ""
+
+    edid_max_vfreq: int | None = None
+    if conn_dir and (conn_dir / "edid").is_file():
+        edid_rates, edid_max_vfreq = _parse_edid_modes(conn_dir / "edid")
+        cand = edid_rates.get(target_res) or edid_rates.get(native_res) or []
+        for hz in cand:
+            if all(abs(existing - hz) > 0.25 for existing in rates):
+                rates.append(hz)
+        if edid_max_vfreq:
+            for step in (60.0, 75.0, 100.0, 120.0, 144.0, 165.0, 180.0, 200.0, 240.0, 360.0):
+                if step <= edid_max_vfreq + 0.5 and all(abs(existing - step) > 0.5 for existing in rates):
+                    rates.append(step)
+            if all(abs(existing - float(edid_max_vfreq)) > 0.5 for existing in rates):
+                rates.append(float(edid_max_vfreq))
+        if rates and not source:
+            source = "edid"
+
+    rates = sorted(rates, reverse=True)
     return {
         "connector": conn or "N/D",
         "resolution": target_res,
@@ -326,6 +534,8 @@ def get_display_info() -> dict[str, Any]:
         "resolutions": resolutions[:16],
         "current_hz": current_hz,
         "refresh_rates": rates,
+        "max_hz": edid_max_vfreq or (rates[0] if rates else None),
+        "rates_source": source or "none",
         "saved_hz": saved_hz,
         "saved_resolution": saved_res or None,
         "wlr_randr": wlr_available,
@@ -1646,22 +1856,14 @@ class PanelHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/system/state":
+            self.send_json(get_setup_state())
+            return
+
         if path == "/api/apps":
             host_hdr = self.headers.get("Host") or f"127.0.0.1:{PORT}"
             bat_present = bool(get_battery_info().get("present"))
-            apps = [
-                {
-                    "id": "reimsbox-battery",
-                    "name": "ReimsBox Battery",
-                    "version": "1.0.0",
-                    "platform": "macOS 13+",
-                    "badge": "Notebook" if bat_present else "Oculta em desktop",
-                    "available_for_host": bat_present,
-                    "desc": "Indicador nativo na barra de menus do macOS (Swift + SF Symbols) com %, saúde, limite de carga (80/85/100%) e perfil térmico. Se oculta automaticamente em desktops sem bateria.",
-                    "install_cmd": f"curl -fsSL http://{host_hdr}/api/apps/battery/install.sh | bash",
-                    "download_url": "/api/apps/battery/install.sh",
-                }
-            ]
+            apps = build_apps_catalog(host_hdr, bat_present)
             self.send_json({"apps": apps, "host_url": f"http://{host_hdr}"})
             return
 
