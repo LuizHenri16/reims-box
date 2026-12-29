@@ -187,5 +187,31 @@ class TestSetupStateAndApps(unittest.TestCase):
             self.assertIn(expected, labels)
 
 
+class TestTerminalHelper(unittest.TestCase):
+    def test_echo_cd_and_exit_code(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(app, "TERM_STATE", {"cwd": td, "history": []}):
+                r1 = app.exec_terminal_command("echo reimsbox-ok")
+                self.assertTrue(r1["ok"])
+                self.assertEqual(r1["exit_code"], 0)
+                self.assertEqual(r1["output"], "reimsbox-ok")
+
+                sub = Path(td) / "sub"
+                sub.mkdir()
+                r2 = app.exec_terminal_command("cd sub")
+                self.assertTrue(r2["ok"])
+                self.assertEqual(Path(r2["cwd"]).resolve(), sub.resolve())
+
+                r3 = app.exec_terminal_command("exit 7")
+                self.assertTrue(r3["ok"])
+                self.assertEqual(r3["exit_code"], 7)
+
+                r4 = app.exec_terminal_command("clear")
+                self.assertTrue(r4.get("clear"))
+
+                r5 = app.exec_terminal_command("   ")
+                self.assertFalse(r5["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()
