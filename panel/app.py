@@ -1636,6 +1636,16 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json(get_display_info())
             return
 
+        if path == "/api/battery":
+            self.send_json(
+                {
+                    "battery": get_battery_info(),
+                    "thermal": get_thermal_info(),
+                    "host_model": get_host_model(),
+                }
+            )
+            return
+
         if path == "/api/vm/snapshots":
             qs = parse_qs(parsed.query)
             vm = str(qs.get("vm", [""])[0]).strip()
