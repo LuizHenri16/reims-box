@@ -37,10 +37,8 @@ if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]; then
 fi
 
 if command -v labwc >/dev/null 2>&1; then
-  if declare -F reims_prepare_display_rc >/dev/null 2>&1; then
-    reims_prepare_display_rc "${SCRIPT_DIR}"
-  elif [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
-    "${SCRIPT_DIR}/configure-display.sh" --write-rc || true
+  if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
+    "${SCRIPT_DIR}/configure-display.sh" --write-rc --sync-vm "${VM_NAME}" || true
   fi
   echo "==> TTY puro detectado. Abrindo VM '${VM_NAME}' via labwc (com tap-to-click)..."
   exec labwc -S "bash ${SCRIPT_DIR}/run-vm-session.sh ${VM_NAME}"

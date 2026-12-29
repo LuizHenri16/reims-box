@@ -428,12 +428,12 @@ def get_host_model() -> str:
     return " ".join(parts)
 
 
-def _find_connected_drm_connector() -> tuple[str, Path | None]:
+def _detect_connected_drm_connectors() -> list[dict[str, Any]]:
     drm = Path("/sys/class/drm")
     if not drm.is_dir():
-        return "", None
-    edp: tuple[str, Path] | None = None
-    fallback: tuple[str, Path] | None = None
+        return []
+    edp: list[dict[str, Any]] = []
+    ext: list[dict[str, Any]] = []
     for status_file in sorted(drm.glob("card*-*/status")):
         try:
             st = status_file.read_text(encoding="utf-8", errors="ignore").strip()
@@ -443,14 +443,29 @@ def _find_connected_drm_connector() -> tuple[str, Path | None]:
             continue
         conn_dir = status_file.parent
         name = re.sub(r"^card\d+-", "", conn_dir.name)
-        if name.startswith("eDP-") and edp is None:
-            edp = (name, conn_dir)
-        elif fallback is None:
-            fallback = (name, conn_dir)
-    if edp:
-        return edp
-    if fallback:
-        return fallback
+        res = "1920x1080"
+        modes_file = conn_dir / "modes"
+        if modes_file.is_file():
+            try:
+                for line in modes_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    m = line.strip()
+                    if re.match(r"^\d+x\d+$", m):
+                        res = m
+                        break
+            except OSError:
+                pass
+        entry = {"name": name, "dir": conn_dir, "resolution": res}
+        if name.startswith("eDP-"):
+            edp.append(entry)
+        else:
+            ext.append(entry)
+    return (edp + ext)[:4]
+
+
+def _find_connected_drm_connector() -> tuple[str, Path | None]:
+    conns = _detect_connected_drm_connectors()
+    if conns:
+        return str(conns[0]["name"]), conns[0]["dir"]
     return "", None
 
 
@@ -650,8 +665,14 @@ def get_display_info() -> dict[str, Any]:
             source = "edid"
 
     rates = sorted(rates, reverse=True)
+    monitors = [
+        {"name": str(m["name"]), "resolution": str(m["resolution"])}
+        for m in _detect_connected_drm_connectors()
+    ]
     return {
         "connector": conn or "N/D",
+        "monitors": monitors,
+        "display_count": len(monitors) or 1,
         "resolution": target_res,
         "native_resolution": native_res,
         "resolutions": resolutions[:16],
@@ -690,7 +711,11 @@ def apply_display_cfg(resolution: str | None, refresh_hz: float | None) -> tuple
 
     cfg_script = Path(__file__).resolve().parent.parent / "scripts" / "configure-display.sh"
     if cfg_script.is_file():
-        subprocess.run(["bash", str(cfg_script), "--write-rc"], env=ENV, check=False, timeout=5)
+        boot_vm = AUTOSTART_VM_FILE.read_text(encoding="utf-8").strip() if AUTOSTART_VM_FILE.exists() else "mac"
+        args = ["bash", str(cfg_script), "--write-rc"]
+        if boot_vm and all(c.isalnum() or c in "-_" for c in boot_vm):
+            args += ["--sync-vm", boot_vm]
+        subprocess.run(args, env=ENV, check=False, timeout=8)
 
     applied_live = False
     wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
