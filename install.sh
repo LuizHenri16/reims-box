@@ -83,6 +83,8 @@ sudo apt-get install -y \
   pulseaudio-utils \
   wireplumber \
   network-manager \
+  avahi-daemon \
+  libnss-mdns \
   labwc \
   cage \
   wlr-randr \

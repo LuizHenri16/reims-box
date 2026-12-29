@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Adicionado
+- **mDNS (`.local`) + `ReimsBox Deskflow Bridge`:** `install.sh` instala `avahi-daemon` + `libnss-mdns` e `scripts/enable-port-forward.sh` (integrado ao `setup-all.sh`) habilita `<hostname>.local` fixo na LAN e `GatewayPorts clientspecified` no `sshd`. A aba **Apps** agora traz o instalador offline do **ReimsBox Deskflow Bridge** (`GET /api/apps/deskflow/install.sh`) expondo a porta `24800` através do NAT do QEMU.
 - **Testes automatizados & CI expandido (`tests/test_panel.py`, `.github/workflows/ci.yml`):** testes unitários em stdlib para parser **EDID** (base/CTA-861), `list_vms_structured`, `update_vm_toml`, `get_setup_state`, `build_apps_catalog` e `get_host_health`, além de compilação de todos os `.py` e build check de `macos/ReimsBattery.swift` em `macos-latest`.
 - **Painel de diagnóstico de setup (`GET /api/system/state`):** card **Diagnóstico de Setup (First-Boot)** na aba **Sistema** exibindo status geral, cada etapa com duração/badge e log em caso de erro ou aviso.
 - **First-boot em 2 fases claras (`iso/preseed.cfg` + `iso/reims-firstboot.sh`):** Fase 1 offline no `preseed` (`zram`, `journald`, GRUB e `state.json` inicial) e Fase 2 online com registro detalhado por etapa (`stages[]`) em `/var/lib/reimsbox/state.json`.

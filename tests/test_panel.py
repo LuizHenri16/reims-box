@@ -166,13 +166,19 @@ class TestSetupStateAndApps(unittest.TestCase):
 
     def test_apps_catalog(self) -> None:
         apps_bat = app.build_apps_catalog("10.0.2.2:8088", bat_present=True)
-        self.assertEqual(len(apps_bat), 1)
-        self.assertEqual(apps_bat[0]["id"], "reimsbox-battery")
-        self.assertTrue(apps_bat[0]["available_for_host"])
-        self.assertIn("http://10.0.2.2:8088/api/apps/battery/install.sh", apps_bat[0]["install_cmd"])
+        self.assertEqual(len(apps_bat), 2)
+        ids = [a["id"] for a in apps_bat]
+        self.assertIn("reimsbox-battery", ids)
+        self.assertIn("reimsbox-deskflow-bridge", ids)
+        bat_app = next(a for a in apps_bat if a["id"] == "reimsbox-battery")
+        self.assertTrue(bat_app["available_for_host"])
+        self.assertIn("http://10.0.2.2:8088/api/apps/battery/install.sh", bat_app["install_cmd"])
 
         apps_desk = app.build_apps_catalog("192.168.1.10:8088", bat_present=False)
-        self.assertFalse(apps_desk[0]["available_for_host"])
+        bat_desk = next(a for a in apps_desk if a["id"] == "reimsbox-battery")
+        df_desk = next(a for a in apps_desk if a["id"] == "reimsbox-deskflow-bridge")
+        self.assertFalse(bat_desk["available_for_host"])
+        self.assertTrue(df_desk["available_for_host"])
 
     def test_host_health_keys(self) -> None:
         health = app.get_host_health()
