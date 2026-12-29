@@ -489,91 +489,282 @@ async function runHostRepair() {
   refresh();
 }
 
+let lastDisplayData = null;
+let selectedMonName = '';
+
+function renderDisplayPreview(d) {
+  const prev = document.getElementById('dispPreview');
+  const tabs = document.getElementById('dispMonTabs');
+  if (!prev || !tabs) return;
+  const mons = Array.isArray(d.monitors) ? d.monitors : [];
+  if (!mons.length) {
+    prev.innerHTML = '<div style="display:grid;place-items:center;height:100%;font-size:.82rem;color:var(--muted)">Nenhum monitor detectado via DRM/Wayland.</div>';
+    tabs.innerHTML = '';
+    return;
+  }
+  if (!selectedMonName || !mons.some(m => m.name === selectedMonName)) {
+    selectedMonName = d.primary || mons[0].name;
+  }
+
+  // Calcula bounding box proporcional usando preview_x/preview_y (ou x/y)
+  const boxes = mons.map(m => {
+    const px = Number(m.preview_x ?? m.x ?? 0);
+    const py = Number(m.preview_y ?? m.y ?? 0);
+    const pw = Math.max(640, Number(m.w || 1920));
+    const ph = Math.max(480, Number(m.h || 1080));
+    return { m, px, py, pw, ph };
+  });
+  const minX = Math.min(...boxes.map(b => b.px));
+  const minY = Math.min(...boxes.map(b => b.py));
+  const maxX = Math.max(...boxes.map(b => b.px + b.pw));
+  const maxY = Math.max(...boxes.map(b => b.py + b.ph));
+  const spanW = Math.max(1, maxX - minX);
+  const spanH = Math.max(1, maxY - minY);
+  const boxW = prev.clientWidth || 560;
+  const boxH = prev.clientHeight || 156;
+  const pad = 16;
+  const scale = Math.min((boxW - pad * 2) / spanW, (boxH - pad * 2) / spanH);
+  const offX = (boxW - spanW * scale) / 2;
+  const offY = (boxH - spanH * scale) / 2;
+
+  prev.innerHTML = boxes.map(({ m, px, py, pw, ph }, idx) => {
+    const isSel = m.name === selectedMonName;
+    const isPrim = m.name === d.primary;
+    const isOff = m.enabled_in_mode === false;
+    const left = Math.round(offX + (px - minX) * scale + (d.mode === 'mirror' ? idx * 6 : 0));
+    const top = Math.round(offY + (py - minY) * scale + (d.mode === 'mirror' ? idx * 6 : 0));
+    const w = Math.max(76, Math.round(pw * scale - 4));
+    const h = Math.max(48, Math.round(ph * scale - 4));
+    const hz = m.current_hz || m.saved_hz || '';
+    const hzStr = hz ? ` · ${hz} Hz` : '';
+    const scStr = m.scale && Number(m.scale) !== 1 ? ` · ${m.scale}×` : '';
+    return `<button type="button" class="disp-box ${isSel ? 'selected' : ''} ${isPrim ? 'primary' : ''} ${isOff ? 'off' : ''}" style="left:${left}px;top:${top}px;width:${w}px;height:${h}px" onclick="selectDisplayOutput('${esc(m.name)}')">
+      <span class="disp-box-name">${esc(m.name)}</span>
+      <span class="disp-box-meta">${esc(m.resolution)}${esc(hzStr)}${esc(scStr)}</span>
+      ${isPrim ? '<span class="disp-box-tag">Principal</span>' : (isOff ? '<span class="disp-box-tag" style="color:var(--muted)">Desligado</span>' : '')}
+    </button>`;
+  }).join('');
+
+  tabs.innerHTML = mons.map(m => {
+    const isSel = m.name === selectedMonName;
+    const primTag = m.name === d.primary ? ' ★' : '';
+    return `<button type="button" class="btn sm ${isSel ? 'mint' : ''}" onclick="selectDisplayOutput('${esc(m.name)}')">${esc(m.name)}${primTag}</button>`;
+  }).join('');
+}
+
+function selectDisplayOutput(name) {
+  selectedMonName = name;
+  if (!lastDisplayData) return;
+  renderDisplayPreview(lastDisplayData);
+  populateSelectedMonitorControls(lastDisplayData);
+}
+
+function populateSelectedMonitorControls(d) {
+  const resSel = document.getElementById('dispResSelect');
+  const hzSel = document.getElementById('dispHzSelect');
+  const scSel = document.getElementById('dispScaleSelect');
+  const primBtn = document.getElementById('dispPrimaryBtn');
+  if (!resSel || !hzSel || !scSel) return;
+  const mons = Array.isArray(d.monitors) ? d.monitors : [];
+  const mon = mons.find(m => m.name === selectedMonName) || mons[0];
+  if (!mon) return;
+
+  const resList = Array.isArray(mon.resolutions) && mon.resolutions.length ? mon.resolutions : [mon.resolution || '1920x1080'];
+  const curRes = mon.resolution || resList[0];
+  resSel.innerHTML = resList.map(r => `<option value="${esc(r)}" ${r === curRes ? 'selected' : ''}>${esc(r)}</option>`).join('');
+
+  onDispResChange(mon);
+  const sc = Number(mon.scale || 1);
+  let matched = false;
+  Array.from(scSel.options).forEach(opt => {
+    if (Math.abs(Number(opt.value) - sc) < 0.05) { opt.selected = true; matched = true; }
+  });
+  if (!matched) scSel.value = '1';
+
+  if (primBtn) {
+    primBtn.style.display = (mons.length >= 2 && mon.name !== d.primary) ? 'inline-flex' : 'none';
+  }
+}
+
+function onDispResChange(monOverride = null) {
+  if (!lastDisplayData) return;
+  const resSel = document.getElementById('dispResSelect');
+  const hzSel = document.getElementById('dispHzSelect');
+  if (!resSel || !hzSel) return;
+  const mons = Array.isArray(lastDisplayData.monitors) ? lastDisplayData.monitors : [];
+  const mon = monOverride || mons.find(m => m.name === selectedMonName) || mons[0];
+  if (!mon) return;
+  const chosenRes = resSel.value || mon.resolution || '1920x1080';
+  const ratesByRes = mon.hz_by_res && mon.hz_by_res[chosenRes];
+  const rates = (Array.isArray(ratesByRes) && ratesByRes.length)
+    ? [...ratesByRes].sort((a, b) => Number(b) - Number(a))
+    : (Array.isArray(mon.refresh_rates) ? mon.refresh_rates : []);
+  if (rates.length) {
+    const target = mon.saved_hz || mon.current_hz || rates[0];
+    hzSel.innerHTML = rates.map(hz => {
+      const selected = Math.abs(Number(hz) - Number(target)) < 0.5 ? 'selected' : '';
+      return `<option value="${hz}" ${selected}>${hz} Hz</option>`;
+    }).join('');
+  } else {
+    hzSel.innerHTML = '<option value="">Automático</option>';
+  }
+}
+
 async function loadDisplay() {
-  const sel = document.getElementById('dispHzSelect');
   const st = document.getElementById('dispStatusTxt');
   const note = document.getElementById('dispNoteTxt');
-  if (!sel || !st) return;
+  if (!st) return;
   try {
     const r = await fetch('/api/display');
     const d = await r.json();
-    const res = d.resolution || d.native_resolution || '1920x1080';
-    const curHz = d.current_hz ? `${d.current_hz} Hz` : (d.saved_hz ? `${d.saved_hz} Hz (salvo)` : 'padrão');
+    lastDisplayData = d;
     const mons = Array.isArray(d.monitors) ? d.monitors : [];
+    const curHz = d.current_hz ? `${d.current_hz} Hz` : (d.saved_hz ? `${d.saved_hz} Hz (salvo)` : 'padrão');
     const monSummary = mons.length > 1
-      ? `${mons.length} telas: ${mons.map(m => `${m.name} (${m.resolution})`).join(' + ')}`
-      : `${d.connector || 'Monitor'} · ${res}`;
-    st.textContent = `${monSummary} · ${curHz}`;
-    const lBox = document.getElementById('dispLayoutBox');
-    if (lBox) {
-      lBox.style.display = mons.length >= 2 ? 'block' : 'none';
+      ? `${mons.length} telas detectadas · principal: ${d.primary || mons[0].name}`
+      : `${d.connector || 'Monitor'} · ${d.resolution || '1920x1080'} · ${curHz}`;
+    st.textContent = monSummary;
+
+    renderDisplayPreview(d);
+    populateSelectedMonitorControls(d);
+
+    const multiBox = document.getElementById('dispMultiBox');
+    if (multiBox) {
+      multiBox.style.display = mons.length >= 2 ? 'block' : 'none';
       const curLayout = d.layout || 'right';
+      const curMode = d.mode || 'extend';
       document.querySelectorAll('#dispLayoutBtns button').forEach(b => {
         b.classList.toggle('mint', b.dataset.layout === curLayout);
       });
+      document.querySelectorAll('#dispModeBtns button').forEach(b => {
+        b.classList.toggle('mint', b.dataset.mode === curMode);
+      });
+      const layBox = document.getElementById('dispLayoutBox');
+      if (layBox) layBox.style.opacity = curMode === 'extend' ? '1' : '.45';
     }
-    const rates = d.refresh_rates || [];
-    if (rates.length) {
-      const target = d.saved_hz || d.current_hz || rates[0];
-      sel.innerHTML = rates.map(hz => {
-        const selected = Math.abs(Number(hz) - Number(target)) < 0.5 ? 'selected' : '';
-        return `<option value="${hz}" data-res="${esc(res)}" ${selected}>${esc(res)} @ ${hz} Hz</option>`;
-      }).join('');
-      if (note) {
-        if (d.wayland_active) {
-          note.textContent = 'Sessão Wayland ativa (wlr-randr) — alterações são aplicadas imediatamente.';
-        } else if (d.rates_source === 'edid') {
-          note.textContent = 'Taxas lidas direto do EDID do monitor — a taxa escolhida será aplicada automaticamente ao abrir o painel ou a VM.';
-        } else {
-          note.textContent = 'A taxa escolhida será aplicada automaticamente ao abrir o painel ou a VM.';
-        }
-      }
-    } else {
-      sel.innerHTML = `<option value="" data-res="${esc(res)}">${esc(res)} (taxa automática)</option>`;
-      if (note) {
-        note.textContent = d.wlr_randr
-          ? 'Nenhuma lista de Hz exposta ainda (abra o painel/VM em Wayland para detectar todas as taxas do monitor).'
-          : 'Instale wlr-randr para listar e trocar taxas de atualização (Hz).';
+    if (note) {
+      if (d.wayland_active) {
+        note.textContent = 'Sessão Wayland ativa (wlr-randr) — alterações são aplicadas imediatamente em cada monitor.';
+      } else if (d.rates_source === 'edid') {
+        note.textContent = 'Taxas lidas direto do EDID — as configurações salvas serão aplicadas automaticamente ao abrir o painel ou a VM.';
+      } else {
+        note.textContent = 'As configurações salvas serão aplicadas automaticamente ao abrir o painel ou a VM.';
       }
     }
   } catch (e) {
-    st.textContent = 'Erro ao ler dados do monitor.';
+    st.textContent = 'Erro ao ler dados dos monitores.';
   }
+}
+
+async function postDisplay(payload, okFallback) {
+  const r = await fetch('/api/display', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(payload)
+  });
+  const d = await r.json();
+  if (!r.ok) {
+    toast(d.error || 'Erro ao aplicar configuração de tela', 'err');
+    return;
+  }
+  toast(d.message || okFallback);
+  if (d.display) {
+    lastDisplayData = d.display;
+    renderDisplayPreview(d.display);
+    populateSelectedMonitorControls(d.display);
+  }
+  loadDisplay();
 }
 
 async function saveDisplayLayout(layout) {
-  const r = await fetch('/api/display', {
-    method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ layout })
-  });
-  const d = await r.json();
-  if (!r.ok) {
-    toast(d.error || 'Erro ao aplicar posição das telas', 'err');
-    return;
-  }
-  toast(d.message || 'Posição das telas atualizada!');
-  loadDisplay();
+  await postDisplay({ layout }, 'Posição das telas atualizada!');
+}
+
+async function saveDisplayMode(mode) {
+  await postDisplay({ mode }, 'Modo de exibição atualizado!');
+}
+
+async function setSelectedPrimary() {
+  if (!selectedMonName) return;
+  await postDisplay({ primary: selectedMonName }, `Tela principal definida: ${selectedMonName}`);
+}
+
+async function saveSelectedDisplay() {
+  const resSel = document.getElementById('dispResSelect');
+  const hzSel = document.getElementById('dispHzSelect');
+  const scSel = document.getElementById('dispScaleSelect');
+  const payload = {
+    output: selectedMonName || undefined,
+    resolution: resSel ? resSel.value : undefined,
+    refresh_hz: hzSel && hzSel.value ? Number(hzSel.value) : null,
+    scale: scSel && scSel.value ? Number(scSel.value) : 1.0,
+  };
+  await postDisplay(payload, 'Monitor atualizado!');
 }
 
 async function saveDisplayHz() {
-  const sel = document.getElementById('dispHzSelect');
-  if (!sel) return;
-  const opt = sel.options[sel.selectedIndex];
-  const res = (opt && opt.dataset.res) || '1920x1080';
-  const hz = sel.value ? Number(sel.value) : null;
-  const r = await fetch('/api/display', {
+  await saveSelectedDisplay();
+}
+
+let currentWirelessEnabled = false;
+async function loadVmWireless() {
+  const sel = document.getElementById('wlVmSelect');
+  const tog = document.getElementById('wlToggle');
+  const st = document.getElementById('wlStatusTxt');
+  if (!sel || !tog || !st) return;
+  if (!sel.options.length && Array.isArray(lastVms) && lastVms.length) {
+    sel.innerHTML = lastVms.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('');
+  }
+  const vm = sel.value || (lastVms[0] && lastVms[0].name) || 'mac';
+  if (!vm) return;
+  try {
+    const r = await fetch('/api/vm/wireless?vm=' + encodeURIComponent(vm));
+    const d = await r.json();
+    currentWirelessEnabled = Boolean(d.enabled);
+    tog.classList.toggle('on', currentWirelessEnabled);
+    st.textContent = currentWirelessEnabled
+      ? `Ativo em '${vm}' (Wi-Fi/BT compartilhados)`
+      : `Desativado em '${vm}' (Ethernet NAT padrão)`;
+  } catch (e) {
+    st.textContent = 'Não foi possível verificar Wireless.';
+  }
+}
+
+async function toggleVmWireless() {
+  const sel = document.getElementById('wlVmSelect');
+  const vm = (sel && sel.value) || 'mac';
+  const nextVal = !currentWirelessEnabled;
+  const r = await fetch('/api/vm/wireless', {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ resolution: res, refresh_hz: hz })
+    body: JSON.stringify({ vm, enabled: nextVal })
   });
   const d = await r.json();
   if (!r.ok) {
-    toast(d.error || 'Erro ao aplicar taxa do monitor', 'err');
+    toast(d.error || 'Erro ao alterar Wireless', 'err');
     return;
   }
-  toast(d.message || 'Taxa atualizada!');
-  loadDisplay();
+  toast(d.message || 'Wireless atualizado!');
+  loadVmWireless();
+}
+
+async function installBtSharing() {
+  if (!(await askConfirm('Instalar o serviço de compartilhamento Bluetooth/AirDrop via reims-ctl?', false, 'Instalar BT/AirDrop'))) return;
+  const sel = document.getElementById('wlVmSelect');
+  const vm = (sel && sel.value) || 'mac';
+  const r = await fetch('/api/vm/wireless', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ vm, install_bt_service: true })
+  });
+  const d = await r.json();
+  if (!r.ok) {
+    toast(d.error || 'Erro ao iniciar instalação', 'err');
+    return;
+  }
+  toast(d.message || 'Instalação iniciada!');
+  switchTab('logs');
+  refresh();
 }
 
 async function loadGpuIcds() {
@@ -612,6 +803,7 @@ async function doLogin() {
   loadGpuIcds();
 loadDisplay();
 loadSetupState();
+loadVmWireless();
 }
 
 async function setPin() {
@@ -1399,5 +1591,6 @@ refresh();
 loadGpuIcds();
 loadDisplay();
 loadSetupState();
+loadVmWireless();
 checkUpdate(false);
 startTimer();
