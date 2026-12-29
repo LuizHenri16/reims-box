@@ -43,7 +43,7 @@ if ! command -v refind-install >/dev/null 2>&1; then
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y refind
 fi
 
-if [[ ! -d "${REFIND_DIR}" ]]; then
+if ! sudo test -d "${REFIND_DIR}"; then
   echo "==> Registrando rEFInd na particao EFI (/boot/efi)..."
   sudo refind-install --yes
 fi
@@ -56,13 +56,14 @@ sudo mkdir -p "${THEME_DIR}/icons"
 sudo cp "${TMP_DIR}/banner.png" "${TMP_DIR}/selection_big.png" "${TMP_DIR}/selection_small.png" "${THEME_DIR}/"
 sudo cp "${TMP_DIR}/icons/"*.png "${THEME_DIR}/icons/"
 
-# Detecta loader EFI do Debian (shimx64.efi para Secure Boot ou grubx64.efi)
+# Detecta loader EFI do Debian com sudo (pois /boot/efi costuma ser 0700 root:root)
 DEBIAN_LOADER="/EFI/debian/grubx64.efi"
-if [[ -f /boot/efi/EFI/debian/shimx64.efi ]]; then
+if sudo test -f /boot/efi/EFI/debian/shimx64.efi; then
   DEBIAN_LOADER="/EFI/debian/shimx64.efi"
 fi
 
-# Desativa duplicatas do Debian (GRUB EFI + vmlinuz cru) e cria uma unica entrada "ReimsBox"
+# Desativa duplicatas (GRUB EFI, vmlinuz crus, MokManager, fallback BOOTX64)
+# e cria uma unica entrada limpa "ReimsBox" ao lado do Windows / Ubuntu / outras distros.
 sudo tee "${THEME_DIR}/theme.conf" >/dev/null <<EOF
 # Tema horizontal ReimsBox para rEFInd (Boot Picker minimalista)
 hideui singleuser,hints,arrows,badges
@@ -74,9 +75,11 @@ selection_small /EFI/refind/themes/reimsbox/selection_small.png
 big_icon_size 128
 small_icon_size 48
 showtools shutdown,reboot,firmware
-scanfor internal,external,optical,manual
+scanfor manual,internal
 scan_all_linux_kernels false
-dont_scan_dirs EFI/debian,EFI/refind,EFI/BOOT
+fold_linux_kernels false
+dont_scan_dirs EFI/debian,EFI/refind,EFI/BOOT,EFI/tools
+dont_scan_files fbx64.efi,mmx64.efi,MokManager.efi,bootmgr.efi,memtest86.efi,BOOTX64.EFI,bootx64.efi
 timeout 5
 default_selection "ReimsBox"
 
@@ -87,21 +90,26 @@ menuentry "ReimsBox" {
 EOF
 
 echo "==> [4/4] Ativando tema em refind.conf..."
+ACTIVATED=0
 for conf in "${REFIND_DIR}/refind.conf" "/boot/efi/EFI/BOOT/refind.conf"; do
-  if [[ -f "${conf}" ]]; then
-    if [[ ! -f "${conf}.reimsbox.bak" ]]; then
+  if sudo test -f "${conf}"; then
+    if ! sudo test -f "${conf}.reimsbox.bak"; then
       sudo cp "${conf}" "${conf}.reimsbox.bak"
     fi
     # Remove include antigo e garante que o tema ReimsBox fique POR ULTIMO (sobrescreve defaults)
     sudo sed -i '/themes\/reimsbox\/theme\.conf/d; /ReimsBox horizontal Boot Picker theme/d' "${conf}"
     printf '\n# ReimsBox horizontal Boot Picker theme\ninclude themes/reimsbox/theme.conf\n' | sudo tee -a "${conf}" >/dev/null
     echo " -> Tema ativado em ${conf}"
+    ACTIVATED=1
   fi
 done
+if [[ "${ACTIVATED}" -eq 0 ]]; then
+  echo "AVISO: nenhum refind.conf encontrado em /boot/efi/EFI/refind ou EFI/BOOT."
+fi
 
 # Copia icones tambem para o diretorio padrao de icones do rEFInd como fallback
-if [[ -d "${REFIND_DIR}/icons" ]]; then
-  sudo cp "${TMP_DIR}/icons/os_debian.png" "${TMP_DIR}/icons/os_reimsbox.png" "${REFIND_DIR}/icons/"
+if sudo test -d "${REFIND_DIR}/icons"; then
+  sudo cp "${TMP_DIR}/icons/"*.png "${REFIND_DIR}/icons/"
 fi
 
 if [[ "${HIDE_GRUB}" -eq 1 && -f /etc/default/grub ]]; then
