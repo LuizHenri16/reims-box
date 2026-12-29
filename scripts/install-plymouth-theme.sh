@@ -120,10 +120,41 @@ if [[ -f /etc/default/grub ]]; then
   else
     echo "GRUB_CMDLINE_LINUX_DEFAULT=\"${SILENT_ARGS}\"" | sudo tee -a /etc/default/grub >/dev/null
   fi
-  # Remove texto "Loading Linux ... / Loading initial ramdisk ..." do GRUB
+  # Remove texto "Loading Linux ... / Loading initial ramdisk ..." do GRUB (formato real do Debian 13)
   if [[ -f /etc/grub.d/10_linux ]]; then
-    sudo sed -i -E 's/^[[:space:]]*echo[[:space:]]+"\$\(gettext_printf "Loading /# [ReimsBox] echo Loading /' /etc/grub.d/10_linux || true
-    sudo sed -i -E 's/^[[:space:]]*echo[[:space:]]+"\$\(gettext "Loading /# [ReimsBox] echo Loading /' /etc/grub.d/10_linux || true
+    if [[ ! -f /etc/grub.d/10_linux.reimsbox.bak ]]; then
+      sudo cp /etc/grub.d/10_linux /etc/grub.d/10_linux.reimsbox.bak
+    fi
+    sudo python3 - <<'PY'
+from pathlib import Path
+import re
+
+p = Path("/etc/grub.d/10_linux")
+text = p.read_text(encoding="utf-8", errors="ignore")
+# Silencia as linhas echo '$(echo "$message" | grub_quote)' e eventuais echo "Loading ..."
+text = re.sub(
+    r'(?m)^([ \t]*)(echo[ \t]+[\'"]\$\(echo[ \t]+"\$message"[ \t]*\|[ \t]*grub_quote\)[\'"])$',
+    r'\1# [ReimsBox] \2',
+    text,
+)
+text = re.sub(
+    r'(?m)^([ \t]*)(echo[ \t]+[^\n]*Loading (?:Linux|initial ramdisk)[^\n]*)$',
+    r'\1# [ReimsBox] \2',
+    text,
+)
+p.write_text(text, encoding="utf-8")
+PY
+  fi
+  # Forca framebuffer cedo no initramfs para o Plymouth aparecer imediatamente
+  if [[ -d /etc/initramfs-tools/conf.d ]]; then
+    echo "FRAMEBUFFER=y" | sudo tee /etc/initramfs-tools/conf.d/99-reimsbox-splash >/dev/null
+  fi
+  # Em NVIDIA, habilita modeset cedo no kernel para Plymouth suave (se o modulo existir)
+  if command -v nvidia-smi >/dev/null 2>&1 || lsmod 2>/dev/null | grep -qi '^nvidia'; then
+    if ! echo "${SILENT_ARGS}" | grep -q 'nvidia-drm.modeset=1'; then
+      SILENT_ARGS="${SILENT_ARGS} nvidia-drm.modeset=1"
+      sudo sed -i -E "s|^#?GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"${SILENT_ARGS}\"|" /etc/default/grub
+    fi
   fi
   sudo update-grub || true
 fi
