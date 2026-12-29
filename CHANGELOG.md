@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 ### Adicionado
-- **Boot Picker horizontal UEFI (`rEFInd`):** `scripts/install-refind-theme.sh` + `scripts/generate-refind-assets.py` (stdlib pura) instalam o tema horizontal estilo Boot Picker substituindo o ícone do Debian pelo **ReimsBox** e exibindo **Windows**, **Ubuntu** e outras distros lado a lado (opcional `--hide-grub`).
+- **Boot Picker horizontal UEFI (`rEFInd`):** `scripts/install-refind-theme.sh` + `scripts/generate-refind-assets.py` (stdlib pura) agora são o padrão em sistemas UEFI no `scripts/setup-all.sh` (com `--hide-grub`), substituindo o ícone do Debian pelo **ReimsBox** e exibindo **Windows**, **Ubuntu** e outras distros lado a lado (GRUB permanece apenas como fallback Legacy/BIOS).
 - **Página "Apps" na sidebar do painel web (`panel/app.py`, `panel/static/`):** catálogo offline para instalar/atualizar utilitários nativos macOS pela rede local (`GET /api/apps`, `/api/apps/battery/install.sh` e `/api/apps/battery/ReimsBattery.swift`), já trazendo o **ReimsBox Battery**.
 - **Indicador nativo de bateria na barra de menus do macOS (`macos/ReimsBattery.swift` + `macos/install-battery-menubar.sh`):** app leve em Swift/AppKit (`~10 MB` RAM) que consulta `GET /api/battery` no host Debian, exibe ícone SF Symbols + `%` + saúde + limite de carga (`80%` / `85%` / `100%`) + perfil térmico e **se oculta automaticamente** em desktops sem bateria.
 - **First-boot animado estilo appliance (`iso/reims-firstboot.sh`):** exibe checklist limpa com spinner, tempo por etapa e ícones `[✓]` / `[!]` / `[✗]` (com fallback ASCII), gravando toda a saída detalhada em `/var/log/reims-book-firstboot.log` e estado em `/var/lib/reimsbox/state.json`.

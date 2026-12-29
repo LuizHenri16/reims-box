@@ -161,9 +161,9 @@ OVERALL_OK=1
 run_stage_ui "01-install" "Sistema base, kernel 7.3+, GPU e reims-ctl" 1 \
   su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./install.sh" || OVERALL_OK=0
 
-# 3. Configuracao unificada (tuning/zram, ALSA 100%, monitor/Hz, Wi-Fi NM, GRUB, boot-mode)
+# 3. Configuracao unificada (tuning/zram, ALSA 100%, monitor/Hz, Wi-Fi NM, rEFInd, boot-mode)
 if [[ -x "${PROJECT_DIR}/scripts/setup-all.sh" ]]; then
-  run_stage_ui "02-setup-all" "Áudio, monitor, Wi-Fi, zram e tema GRUB" 0 \
+  run_stage_ui "02-setup-all" "Áudio, monitor, Wi-Fi, zram e rEFInd" 0 \
     su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./scripts/setup-all.sh" || true
 fi
 
