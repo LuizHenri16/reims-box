@@ -647,6 +647,15 @@
               <select id="dispHzSelect" style="flex:1"><option value="">Carregando...</option></select>
               <button class="btn primary sm" onclick="withLoading(this, saveDisplayHz)">Aplicar</button>
             </div>
+            <div id="dispLayoutBox" style="display:none;margin-bottom:10px">
+              <div class="field-lbl" style="margin-bottom:6px">Posição da tela externa (host)</div>
+              <div class="btn-row" style="flex-wrap:wrap;gap:6px" id="dispLayoutBtns">
+                <button class="btn sm" data-layout="above" onclick="saveDisplayLayout('above')">↑ Acima</button>
+                <button class="btn sm" data-layout="right" onclick="saveDisplayLayout('right')">→ Direita</button>
+                <button class="btn sm" data-layout="left" onclick="saveDisplayLayout('left')">← Esquerda</button>
+                <button class="btn sm" data-layout="below" onclick="saveDisplayLayout('below')">↓ Abaixo</button>
+              </div>
+            </div>
             <div class="note" style="font-size:.78rem;color:var(--muted)" id="dispNoteTxt">
               Detecta automaticamente os valores em Hz suportados pelo monitor via <code>wlr-randr</code> / DRM e aplica ao painel e à VM.
             </div>

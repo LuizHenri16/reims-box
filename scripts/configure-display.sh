@@ -89,12 +89,12 @@ read_saved_cfg() {
 import json, sys
 try:
     d = json.loads(open(sys.argv[1], encoding="utf-8").read())
-    print(f"{d.get('resolution','')}|{d.get('refresh_hz','')}")
+    print(f"{d.get('resolution','')}|{d.get('refresh_hz','')}|{d.get('layout','right')}")
 except Exception:
-    print("|")
+    print("||right")
 PY
   else
-    echo "|"
+    echo "||right"
   fi
 }
 
@@ -117,8 +117,8 @@ for row in "${CONN_ROWS[@]}"; do
 done
 
 SAVED_INFO="$(read_saved_cfg)"
-SAVED_RES="${SAVED_INFO%%|*}"
-SAVED_HZ="${SAVED_INFO##*|}"
+IFS='|' read -r SAVED_RES SAVED_HZ SAVED_LAYOUT <<< "${SAVED_INFO}"
+[[ -n "${SAVED_LAYOUT}" ]] || SAVED_LAYOUT="right"
 
 if [[ "${DISP_COUNT}" -eq 0 ]]; then
   DISP_COUNT=1
@@ -211,21 +211,70 @@ if [[ -n "${SYNC_VM}" ]] && command -v reims-ctl >/dev/null 2>&1; then
   fi
 fi
 
-# 3. Aplica/confirma a taxa de atualizacao (Hz) salva via wlr-randr quando em sessao Wayland
+# 3. Aplica/confirma a taxa de atualizacao (Hz) e a posicao multi-monitor via wlr-randr
 if [[ "${DO_HZ}" -eq 1 ]] && command -v wlr-randr >/dev/null 2>&1; then
-  if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-    if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
-      UID_NUM="$(id -u)"
-      if [[ -d "/run/user/${UID_NUM}" ]]; then
-        for sock in "/run/user/${UID_NUM}"/wayland-*; do
-          [[ -e "${sock}" && "${sock}" != *.lock ]] || continue
-          export WAYLAND_DISPLAY="$(basename "${sock}")"
-          break
-        done
+  if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+    UID_NUM="$(id -u)"
+    if [[ -d "/run/user/${UID_NUM}" ]]; then
+      for sock in "/run/user/${UID_NUM}"/wayland-*; do
+        [[ -e "${sock}" && "${sock}" != *.lock ]] || continue
+        export WAYLAND_DISPLAY="$(basename "${sock}")"
+        break
+      done
+    fi
+  fi
+
+  if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+    # Aplica posicionamento multi-monitor salvo (above / below / left / right)
+    if [[ "${DISP_COUNT}" -ge 2 ]]; then
+      MON_SPEC="$(for row in "${CONN_ROWS[@]}"; do IFS='|' read -r _ rn rr <<< "${row}"; echo "${rn}:${rr}"; done | paste -sd, -)"
+      POS_ARGS="$(python3 - "${MON_SPEC}" "${SAVED_LAYOUT}" <<'PY'
+import re, sys
+spec, layout = sys.argv[1], sys.argv[2]
+dims = []
+for part in spec.split(","):
+    if ":" not in part:
+        continue
+    name, res = part.split(":", 1)
+    m = re.match(r"^(\d+)x(\d+)$", res)
+    w, h = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
+    dims.append((name, w, h))
+if len(dims) < 2:
+    sys.exit(0)
+pn, pw, ph = dims[0]
+raw = [(pn, 0, 0)]
+ext = dims[1:]
+if layout == "above":
+    y = 0
+    for n, w, h in ext:
+        y -= h
+        raw.append((n, (pw - w) // 2, y))
+elif layout == "below":
+    y = ph
+    for n, w, h in ext:
+        raw.append((n, (pw - w) // 2, y))
+        y += h
+elif layout == "left":
+    x = 0
+    for n, w, h in ext:
+        x -= w
+        raw.append((n, x, (ph - h) // 2))
+else:
+    x = pw
+    for n, w, h in ext:
+        raw.append((n, x, (ph - h) // 2))
+        x += w
+mx, my = min(x for _, x, _ in raw), min(y for _, _, y in raw)
+print(" ".join(f"--output {n} --pos {x - mx},{y - my}" for n, x, y in raw))
+PY
+)"
+      if [[ -n "${POS_ARGS}" ]]; then
+        # shellcheck disable=SC2086
+        wlr-randr ${POS_ARGS} >/dev/null 2>&1 || true
       fi
     fi
 
-    if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+    if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
       MAX_TRIES=10
       [[ "${ENSURE_ONLY}" -eq 1 ]] && MAX_TRIES=1
       for _attempt in $(seq 1 "${MAX_TRIES}"); do

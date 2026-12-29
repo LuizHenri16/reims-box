@@ -238,6 +238,27 @@ class TestMultiMonitorHelpers(unittest.TestCase):
             self.assertEqual([c["name"] for c in conns], ["eDP-1", "DP-1"])
             self.assertEqual([c["resolution"] for c in conns], ["1920x1080", "2560x1440"])
 
+    def test_compute_monitor_layout_positions(self) -> None:
+        mons = [
+            {"name": "eDP-1", "resolution": "1920x1080"},
+            {"name": "DP-1", "resolution": "2560x1440"},
+        ]
+        # Acima: DP-1 em (0,0) e eDP-1 centralizado abaixo em (320,1440)
+        above = app.compute_monitor_layout_positions(mons, "above")
+        self.assertEqual(above, [("eDP-1", 320, 1440), ("DP-1", 0, 0)])
+
+        # Abaixo: eDP-1 em (320,0) e DP-1 em (0,1080)
+        below = app.compute_monitor_layout_positions(mons, "below")
+        self.assertEqual(below, [("eDP-1", 320, 0), ("DP-1", 0, 1080)])
+
+        # Esquerda: DP-1 em (0,0) e eDP-1 em (2560,180)
+        left = app.compute_monitor_layout_positions(mons, "left")
+        self.assertEqual(left, [("eDP-1", 2560, 180), ("DP-1", 0, 0)])
+
+        # Direita: eDP-1 em (0,180) e DP-1 em (1920,0)
+        right = app.compute_monitor_layout_positions(mons, "right")
+        self.assertEqual(right, [("eDP-1", 0, 180), ("DP-1", 1920, 0)])
+
 
 if __name__ == "__main__":
     unittest.main()

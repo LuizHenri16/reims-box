@@ -504,6 +504,14 @@ async function loadDisplay() {
       ? `${mons.length} telas: ${mons.map(m => `${m.name} (${m.resolution})`).join(' + ')}`
       : `${d.connector || 'Monitor'} · ${res}`;
     st.textContent = `${monSummary} · ${curHz}`;
+    const lBox = document.getElementById('dispLayoutBox');
+    if (lBox) {
+      lBox.style.display = mons.length >= 2 ? 'block' : 'none';
+      const curLayout = d.layout || 'right';
+      document.querySelectorAll('#dispLayoutBtns button').forEach(b => {
+        b.classList.toggle('mint', b.dataset.layout === curLayout);
+      });
+    }
     const rates = d.refresh_rates || [];
     if (rates.length) {
       const target = d.saved_hz || d.current_hz || rates[0];
@@ -531,6 +539,21 @@ async function loadDisplay() {
   } catch (e) {
     st.textContent = 'Erro ao ler dados do monitor.';
   }
+}
+
+async function saveDisplayLayout(layout) {
+  const r = await fetch('/api/display', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ layout })
+  });
+  const d = await r.json();
+  if (!r.ok) {
+    toast(d.error || 'Erro ao aplicar posição das telas', 'err');
+    return;
+  }
+  toast(d.message || 'Posição das telas atualizada!');
+  loadDisplay();
 }
 
 async function saveDisplayHz() {
