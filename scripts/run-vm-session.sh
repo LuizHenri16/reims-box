@@ -25,6 +25,7 @@ mkdir -p "${STATE_DIR}"
 SESSION_LOG="${STATE_DIR}/last-session.log"
 PID_LOG="$(mktemp)"
 IDLE_PID=""
+HZ_GUARD_PID=""
 ORIG_GOVS=""
 # Registra inicio da sessao em log persistente para diagnostico rapido
 echo "=== [ReimsBox Session] $(date) | VM=${VM_NAME} | Hz=${REIMS_VGPU_WINDOW_REFRESH_RATE:-auto} ===" > "${SESSION_LOG}"
@@ -46,6 +47,9 @@ cleanup() {
   if [[ -n "${IDLE_PID}" ]]; then
     kill "${IDLE_PID}" 2>/dev/null || true
   fi
+  if [[ -n "${HZ_GUARD_PID}" ]]; then
+    kill "${HZ_GUARD_PID}" 2>/dev/null || true
+  fi
   if [[ -n "${ORIG_GOVS}" ]]; then
     set_cpu_gov "${ORIG_GOVS}"
   fi
@@ -54,6 +58,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Opcional: desliga o backlight real da tela via swayidle + wlopm quando ocioso
+# e reaplica os Hz configurados automaticamente ao acordar a tela.
 SLEEP_FILE="${HOME}/.config/reims-book/screen-sleep-mins"
 if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1 && command -v wlopm >/dev/null 2>&1; then
   MINS="$(tr -d ' \r\n' < "${SLEEP_FILE}" 2>/dev/null || true)"
@@ -61,9 +66,22 @@ if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1 && command -v
     SECS="$((MINS * 60))"
     swayidle -w \
       timeout "${SECS}" 'wlopm --off \*' \
-      resume 'wlopm --on \*' >/dev/null 2>&1 &
+      resume "wlopm --on \* && sleep 1 && bash ${SCRIPT_DIR}/configure-display.sh --apply-hz" >/dev/null 2>&1 &
     IDLE_PID="$!"
   fi
+fi
+
+# Guardiao leve de Hz: reaplica automaticamente se o boot/modeset/sleep derrubar para 60 Hz
+if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
+  (
+    sleep 3
+    bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
+    while true; do
+      sleep 10
+      bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
+    done
+  ) &
+  HZ_GUARD_PID="$!"
 fi
 
 set +e
