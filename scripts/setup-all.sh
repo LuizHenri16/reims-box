@@ -171,6 +171,17 @@ ensure_boot_defaults() {
 }
 run_step "Padroes de boot e auto-CLI" ensure_boot_defaults
 
+# 9. Desabilita reims-firstboot residual (evita loop em instalacoes vindas de ISOs antigas)
+disable_stale_firstboot() {
+  if systemctl is-enabled reims-firstboot.service >/dev/null 2>&1; then
+    sudo systemctl disable reims-firstboot.service >/dev/null 2>&1 || true
+  fi
+  if [[ ! -f /var/lib/reims-book-firstboot.done ]]; then
+    sudo touch /var/lib/reims-book-firstboot.done >/dev/null 2>&1 || true
+  fi
+}
+run_step "Finalizar/desabilitar reims-firstboot antigo" disable_stale_firstboot
+
 echo ""
 echo "================================================================"
 echo " Concluido! Etapas OK: ${OK_COUNT} | Avisos: ${WARN_COUNT}"

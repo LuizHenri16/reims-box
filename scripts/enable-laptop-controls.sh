@@ -16,12 +16,27 @@ echo "==> Hardware detectado: ${VENDOR:-desconhecido} ${PRODUCT:-}"
 
 if echo "${VENDOR}" | grep -qi 'samsung'; then
   echo "==> Notebook Samsung detectado: carregando modulo samsung_galaxybook (se disponivel no kernel)..."
-  sudo modprobe samsung_galaxybook 2>/dev/null || true
+  sudo -n modprobe samsung_galaxybook 2>/dev/null || sudo modprobe samsung_galaxybook 2>/dev/null || true
+fi
+
+# Em desktops sem bateria e sem platform_profile, pula regras udev/servico de notebook
+HAS_BAT=0
+HAS_PROF=0
+ls /sys/class/power_supply/BAT* >/dev/null 2>&1 && HAS_BAT=1
+[[ -e /sys/firmware/acpi/platform_profile ]] && HAS_PROF=1
+if [[ "${HAS_BAT}" -eq 0 && "${HAS_PROF}" -eq 0 ]]; then
+  echo " -> Nenhuma bateria nem platform_profile expostos (desktop). Pulando regras udev de notebook."
+  exit 0
 fi
 
 echo "==> Criando regra udev /etc/udev/rules.d/99-reimsbox-power.rules..."
 if ! sudo -n true >/dev/null 2>&1; then
-  sudo -v
+  if [[ -t 0 ]]; then
+    sudo -v
+  else
+    echo "AVISO: sudo exige senha sem terminal interativo; rode manualmente: ./scripts/enable-laptop-controls.sh"
+    exit 0
+  fi
 fi
 sudo tee /etc/udev/rules.d/99-reimsbox-power.rules >/dev/null <<'EOF'
 # Permite ao grupo video ajustar limite de carga da bateria e perfil termico ACPI

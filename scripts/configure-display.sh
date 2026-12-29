@@ -7,18 +7,21 @@ set -euo pipefail
 # Uso:
 #   ./scripts/configure-display.sh --write-rc    # atualiza labwc/rc.xml (antes de iniciar labwc)
 #   ./scripts/configure-display.sh --apply-hz    # aplica modo/Hz via wlr-randr (dentro do Wayland)
+#   ./scripts/configure-display.sh --ensure-hz   # so reaplica se o Hz atual divergir do salvo (sem flicker)
 
 CFG_FILE="${HOME}/.config/reims-book/display.json"
 RC_FILE="${HOME}/.config/labwc/rc.xml"
 DO_RC=0
 DO_HZ=0
+ENSURE_ONLY=0
 
 for arg in "$@"; do
   case "${arg}" in
     --write-rc) DO_RC=1 ;;
     --apply-hz) DO_HZ=1 ;;
+    --ensure-hz) DO_HZ=1; ENSURE_ONLY=1 ;;
     -h|--help)
-      echo "Uso: $0 [--write-rc] [--apply-hz]"
+      echo "Uso: $0 [--write-rc] [--apply-hz] [--ensure-hz]"
       exit 0
       ;;
   esac
@@ -158,15 +161,19 @@ if [[ "${DO_HZ}" -eq 1 ]] && command -v wlr-randr >/dev/null 2>&1; then
 
     # Aguarda o labwc expor o conector no wlr-randr (ate ~5s) antes de desistir
     if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-      for _attempt in $(seq 1 10); do
+      MAX_TRIES=10
+      [[ "${ENSURE_ONLY}" -eq 1 ]] && MAX_TRIES=1
+      for _attempt in $(seq 1 "${MAX_TRIES}"); do
         WLR_OUT="$(wlr-randr 2>/dev/null || true)"
         if [[ -n "${WLR_OUT}" ]]; then
-          EXACT_INFO="$(printf '%s\n' "${WLR_OUT}" | python3 - "${CONN_NAME}" "${DISP_W}x${DISP_H}" "${SAVED_HZ}" <<'PY'
+          EXACT_INFO="$(printf '%s\n' "${WLR_OUT}" | python3 - "${CONN_NAME}" "${DISP_W}x${DISP_H}" "${SAVED_HZ}" "${ENSURE_ONLY}" <<'PY'
 import re, sys
-conn, res, target_s = sys.argv[1], sys.argv[2], sys.argv[3]
+conn, res, target_s, ensure_s = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 target = float(target_s)
+ensure = ensure_s == "1"
 cur = ""
 best = None
+current_hz = None
 for line in sys.stdin:
     if line and not line[0].isspace():
         cur = line.split()[0].strip()
@@ -176,9 +183,13 @@ for line in sys.stdin:
     m = re.search(r"(\d+x\d+)\s*px,\s*([0-9]+(?:\.[0-9]+)?)\s*Hz", line)
     if m and m.group(1) == res:
         hz = float(m.group(2))
+        if "current" in line:
+            current_hz = hz
         diff = abs(hz - target)
         if best is None or diff < best[0]:
             best = (diff, f"{cur}|{res}@{m.group(2)}Hz")
+if ensure and current_hz is not None and abs(current_hz - target) <= 2.5:
+    sys.exit(0)
 if best and best[0] <= 2.5:
     print(best[1])
 PY
@@ -190,6 +201,8 @@ PY
             if wlr-randr --output "${OUT_CONN}" --mode "${EXACT_MODE}" >/dev/null 2>&1; then
               break
             fi
+          elif [[ "${ENSURE_ONLY}" -eq 1 ]]; then
+            break
           fi
         fi
         sleep 0.5
