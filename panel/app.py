@@ -684,13 +684,63 @@ def get_display_info() -> dict[str, Any]:
         "saved_resolution": saved_res or None,
         "wlr_randr": wlr_available,
         "wayland_active": wlr_active,
+        "layout": str(cfg.get("layout") or "right"),
         "host_model": get_host_model(),
     }
 
 
-def apply_display_cfg(resolution: str | None, refresh_hz: float | None) -> tuple[bool, str]:
+def compute_monitor_layout_positions(
+    monitors: list[dict[str, Any]], layout: str = "right"
+) -> list[tuple[str, int, int]]:
+    """Calcula coordenadas (x, y) centralizadas e nao-negativas para wlr-randr --pos."""
+    if not monitors:
+        return []
+    dims: list[tuple[str, int, int]] = []
+    for m in monitors:
+        res_s = str(m.get("resolution") or "1920x1080")
+        mm = re.match(r"^(\d+)x(\d+)$", res_s)
+        w, h = (int(mm.group(1)), int(mm.group(2))) if mm else (1920, 1080)
+        dims.append((str(m["name"]), w, h))
+    if len(dims) == 1:
+        return [(dims[0][0], 0, 0)]
+
+    prim_name, pw, ph = dims[0]
+    ext = dims[1:]
+    raw: list[tuple[str, int, int]] = [(prim_name, 0, 0)]
+    if layout == "above":
+        y_cursor = 0
+        for name, w, h in ext:
+            y_cursor -= h
+            raw.append((name, (pw - w) // 2, y_cursor))
+    elif layout == "below":
+        y_cursor = ph
+        for name, w, h in ext:
+            raw.append((name, (pw - w) // 2, y_cursor))
+            y_cursor += h
+    elif layout == "left":
+        x_cursor = 0
+        for name, w, h in ext:
+            x_cursor -= w
+            raw.append((name, x_cursor, (ph - h) // 2))
+    else:  # right (default)
+        x_cursor = pw
+        for name, w, h in ext:
+            raw.append((name, x_cursor, (ph - h) // 2))
+            x_cursor += w
+
+    min_x = min(x for _, x, _ in raw)
+    min_y = min(y for _, _, y in raw)
+    return [(name, x - min_x, y - min_y) for name, x, y in raw]
+
+
+def apply_display_cfg(
+    resolution: str | None,
+    refresh_hz: float | None,
+    layout: str | None = None,
+) -> tuple[bool, str]:
     info = get_display_info()
     conn = info["connector"]
+    existing_cfg = _load_display_cfg()
     target_res = (resolution or info["resolution"] or "1920x1080").strip()
     if not re.match(r"^\d+x\d+$", target_res):
         return False, "Resolução inválida (use ex.: 1920x1080)."
@@ -702,9 +752,18 @@ def apply_display_cfg(resolution: str | None, refresh_hz: float | None) -> tuple
             return False, "Taxa de atualização (Hz) inválida."
         if not (24 <= hz_num <= 500):
             return False, "Taxa de atualização fora da faixa suportada (24–500 Hz)."
+    elif existing_cfg.get("refresh_hz") not in (None, ""):
+        try:
+            hz_num = round(float(existing_cfg["refresh_hz"]), 2)
+        except (TypeError, ValueError):
+            hz_num = None
+
+    target_layout = (layout or str(existing_cfg.get("layout") or "right")).strip().lower()
+    if target_layout not in ("above", "below", "left", "right"):
+        return False, "Posição inválida (use above, below, left ou right)."
 
     CFG_DIR.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, Any] = {"resolution": target_res}
+    payload: dict[str, Any] = {"resolution": target_res, "layout": target_layout}
     if hz_num is not None:
         payload["refresh_hz"] = hz_num
     DISPLAY_CFG_FILE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -720,26 +779,36 @@ def apply_display_cfg(resolution: str | None, refresh_hz: float | None) -> tuple
     applied_live = False
     wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
     wenv = _detect_wayland_env()
-    if wlr_bin and wenv.get("WAYLAND_DISPLAY") and conn and conn != "N/D":
-        mode = f"{target_res}@{hz_num:g}Hz" if hz_num is not None else target_res
-        if hz_num is not None and info.get("refresh_rates"):
-            # Seleciona o valor exato reportado pelo wlr-randr (ex.: 179.96Hz em vez de 180Hz)
-            best = min(info["refresh_rates"], key=lambda v: abs(float(v) - hz_num))
-            if abs(float(best) - hz_num) <= 2.5:
-                mode = f"{target_res}@{float(best):g}Hz"
-        res = subprocess.run(
-            [wlr_bin, "--output", conn, "--mode", mode],
-            env=wenv,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        applied_live = res.returncode == 0
+    if wlr_bin and wenv.get("WAYLAND_DISPLAY"):
+        cmd_args: list[str] = [wlr_bin]
+        if conn and conn != "N/D":
+            mode = f"{target_res}@{hz_num:g}Hz" if hz_num is not None else target_res
+            if hz_num is not None and info.get("refresh_rates"):
+                best = min(info["refresh_rates"], key=lambda v: abs(float(v) - hz_num))
+                if abs(float(best) - hz_num) <= 2.5:
+                    mode = f"{target_res}@{float(best):g}Hz"
+            cmd_args += ["--output", conn, "--mode", mode]
+        monitors = info.get("monitors") or []
+        if len(monitors) >= 2:
+            for m_name, mx, my in compute_monitor_layout_positions(monitors, target_layout):
+                cmd_args += ["--output", m_name, "--pos", f"{mx},{my}"]
+        if len(cmd_args) > 1:
+            res = subprocess.run(
+                cmd_args,
+                env=wenv,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            applied_live = res.returncode == 0
 
+    layout_labels = {"above": "acima", "below": "abaixo", "left": "à esquerda", "right": "à direita"}
     label = f"{target_res} @ {hz_num:g} Hz" if hz_num is not None else target_res
+    if len(info.get("monitors") or []) >= 2:
+        label += f" · tela externa {layout_labels.get(target_layout, target_layout)}"
     if applied_live:
-        return True, f"Monitor ajustado ao vivo para {label}."
+        return True, f"Monitor ajustado ao vivo: {label}."
     return True, f"Salvo ({label}). Será aplicado automaticamente ao abrir o painel ou a VM."
 
 
@@ -2400,6 +2469,7 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
 
         if path == "/api/display":
             res_val = str(body.get("resolution") or "").strip() or None
+            layout_val = str(body.get("layout") or "").strip() or None
             raw_hz = body.get("refresh_hz")
             hz_val: float | None = None
             if raw_hz not in (None, ""):
@@ -2408,7 +2478,7 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                 except (TypeError, ValueError):
                     self.send_json({"error": "Valor de Hz inválido"}, status=HTTPStatus.BAD_REQUEST)
                     return
-            ok, msg = apply_display_cfg(res_val, hz_val)
+            ok, msg = apply_display_cfg(res_val, hz_val, layout=layout_val)
             if not ok:
                 self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
                 return
