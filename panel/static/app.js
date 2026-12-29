@@ -499,7 +499,11 @@ async function loadDisplay() {
     const d = await r.json();
     const res = d.resolution || d.native_resolution || '1920x1080';
     const curHz = d.current_hz ? `${d.current_hz} Hz` : (d.saved_hz ? `${d.saved_hz} Hz (salvo)` : 'padrão');
-    st.textContent = `${d.connector || 'Monitor'} · ${res} · ${curHz}`;
+    const mons = Array.isArray(d.monitors) ? d.monitors : [];
+    const monSummary = mons.length > 1
+      ? `${mons.length} telas: ${mons.map(m => `${m.name} (${m.resolution})`).join(' + ')}`
+      : `${d.connector || 'Monitor'} · ${res}`;
+    st.textContent = `${monSummary} · ${curHz}`;
     const rates = d.refresh_rates || [];
     if (rates.length) {
       const target = d.saved_hz || d.current_hz || rates[0];

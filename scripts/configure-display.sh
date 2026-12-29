@@ -1,60 +1,86 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Detecta o monitor ativo (conector DRM com status == connected) em tempo de execucao,
-# gera/atualiza ~/.config/labwc/rc.xml com a resolucao real e aplica a taxa de atualizacao (Hz)
-# salva em ~/.config/reims-book/display.json quando estiver em sessao Wayland (labwc).
+# Detecta AUTOMATICAMENTE todos os monitores ativos (conectores DRM com status == connected),
+# gera/atualiza ~/.config/labwc/rc.xml (1 tela: MoveTo/ResizeTo fullscreen; 2+ telas: sem MoveTo
+# para nao empilhar janelas), sincroniza automaticamente --displays / --resolution / --refresh-rate
+# no reims-ctl e aplica a taxa de atualizacao (Hz) salva via wlr-randr.
+#
 # Uso:
-#   ./scripts/configure-display.sh --write-rc    # atualiza labwc/rc.xml (antes de iniciar labwc)
-#   ./scripts/configure-display.sh --apply-hz    # aplica modo/Hz via wlr-randr (dentro do Wayland)
-#   ./scripts/configure-display.sh --ensure-hz   # so reaplica se o Hz atual divergir do salvo (sem flicker)
+#   ./scripts/configure-display.sh --write-rc           # atualiza labwc/rc.xml
+#   ./scripts/configure-display.sh --sync-vm <nome>     # sincroniza displays/res/Hz no reims-ctl
+#   ./scripts/configure-display.sh --apply-hz           # aplica modo/Hz via wlr-randr (dentro do Wayland)
+#   ./scripts/configure-display.sh --ensure-hz          # reaplica so se divergir (sem flicker)
 
+export PATH="${HOME}/.cargo/bin:${PATH}"
 CFG_FILE="${HOME}/.config/reims-book/display.json"
 RC_FILE="${HOME}/.config/labwc/rc.xml"
+VMS_DIR="${HOME}/.local/share/reims-ctl/vms"
 DO_RC=0
 DO_HZ=0
 ENSURE_ONLY=0
+SYNC_VM=""
 
-for arg in "$@"; do
-  case "${arg}" in
-    --write-rc) DO_RC=1 ;;
-    --apply-hz) DO_HZ=1 ;;
-    --ensure-hz) DO_HZ=1; ENSURE_ONLY=1 ;;
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --write-rc) DO_RC=1; shift ;;
+    --apply-hz) DO_HZ=1; shift ;;
+    --ensure-hz) DO_HZ=1; ENSURE_ONLY=1; shift ;;
+    --sync-vm)
+      SYNC_VM="${2:-}"
+      shift 2
+      ;;
     -h|--help)
-      echo "Uso: $0 [--write-rc] [--apply-hz] [--ensure-hz]"
+      echo "Uso: $0 [--write-rc] [--sync-vm <nome>] [--apply-hz] [--ensure-hz]"
       exit 0
+      ;;
+    *)
+      echo "Opcao desconhecida: $1"
+      exit 1
       ;;
   esac
 done
 
-if [[ "${DO_RC}" -eq 0 && "${DO_HZ}" -eq 0 ]]; then
+if [[ "${DO_RC}" -eq 0 && "${DO_HZ}" -eq 0 && -z "${SYNC_VM}" ]]; then
   DO_RC=1
   DO_HZ=1
 fi
 
-detect_connector() {
-  local edp_conn=""
-  local any_conn=""
+# Lista conectores conectados (eDP-* primeiro, depois DP/HDMI/demais), no maximo 4 (limite do reims-vgpu)
+# Formato por linha: <dir>|<name>|<native_res>
+detect_all_connectors() {
+  local edp_list=()
+  local ext_list=()
+  local status_file
   for status_file in /sys/class/drm/card*-*/status; do
     [[ -r "${status_file}" ]] || continue
     local st
     st="$(tr -d ' \r\n' < "${status_file}" 2>/dev/null || true)"
     [[ "${st}" == "connected" ]] || continue
-    local dir base name
+    local dir base name res
     dir="$(dirname "${status_file}")"
     base="$(basename "${dir}")"
     name="${base#card*-}"
-    if [[ "${name}" == eDP-* && -z "${edp_conn}" ]]; then
-      edp_conn="${dir}|${name}"
-    elif [[ -z "${any_conn}" ]]; then
-      any_conn="${dir}|${name}"
+    res=""
+    if [[ -r "${dir}/modes" ]]; then
+      res="$(awk '/^[0-9]+x[0-9]+$/ {print; exit}' "${dir}/modes" 2>/dev/null || true)"
+    fi
+    [[ "${res}" =~ ^[0-9]+x[0-9]+$ ]] || res="1920x1080"
+    if [[ "${name}" == eDP-* ]]; then
+      edp_list+=("${dir}|${name}|${res}")
+    else
+      ext_list+=("${dir}|${name}|${res}")
     fi
   done
-  if [[ -n "${edp_conn}" ]]; then
-    echo "${edp_conn}"
-  else
-    echo "${any_conn}"
-  fi
+  local all=("${edp_list[@]}" "${ext_list[@]}")
+  local count=0
+  local entry
+  for entry in "${all[@]}"; do
+    [[ -n "${entry}" ]] || continue
+    echo "${entry}"
+    count=$((count + 1))
+    [[ "${count}" -ge 4 ]] && break
+  done
 }
 
 read_saved_cfg() {
@@ -72,33 +98,60 @@ PY
   fi
 }
 
-CONN_INFO="$(detect_connector)"
-CONN_DIR="${CONN_INFO%%|*}"
-CONN_NAME="${CONN_INFO##*|}"
+mapfile -t CONN_ROWS < <(detect_all_connectors)
+DISP_COUNT="${#CONN_ROWS[@]}"
 
-DISP_RES=""
-if [[ -n "${CONN_DIR}" && -r "${CONN_DIR}/modes" ]]; then
-  DISP_RES="$(awk '/^[0-9]+x[0-9]+$/ {print; exit}' "${CONN_DIR}/modes" 2>/dev/null || true)"
-fi
+CONN_DIR=""
+CONN_NAME=""
+PRIMARY_RES="1920x1080"
+RES_LIST=()
+for row in "${CONN_ROWS[@]}"; do
+  [[ -n "${row}" ]] || continue
+  IFS='|' read -r r_dir r_name r_res <<< "${row}"
+  if [[ -z "${CONN_NAME}" ]]; then
+    CONN_DIR="${r_dir}"
+    CONN_NAME="${r_name}"
+    PRIMARY_RES="${r_res}"
+  fi
+  RES_LIST+=("${r_res}")
+done
 
 SAVED_INFO="$(read_saved_cfg)"
 SAVED_RES="${SAVED_INFO%%|*}"
 SAVED_HZ="${SAVED_INFO##*|}"
 
-if [[ "${SAVED_RES}" =~ ^[0-9]+x[0-9]+$ ]]; then
-  TARGET_RES="${SAVED_RES}"
-elif [[ "${DISP_RES}" =~ ^[0-9]+x[0-9]+$ ]]; then
-  TARGET_RES="${DISP_RES}"
-else
-  TARGET_RES="1920x1080"
+if [[ "${DISP_COUNT}" -eq 0 ]]; then
+  DISP_COUNT=1
+  if [[ "${SAVED_RES}" =~ ^[0-9]+x[0-9]+$ ]]; then
+    PRIMARY_RES="${SAVED_RES}"
+  fi
+  RES_LIST=("${PRIMARY_RES}")
+elif [[ "${DISP_COUNT}" -eq 1 && "${SAVED_RES}" =~ ^[0-9]+x[0-9]+$ ]]; then
+  PRIMARY_RES="${SAVED_RES}"
+  RES_LIST=("${SAVED_RES}")
 fi
 
-DISP_W="${TARGET_RES%x*}"
-DISP_H="${TARGET_RES#*x}"
+RES_CSV="$(IFS=,; echo "${RES_LIST[*]}")"
+DISP_W="${PRIMARY_RES%x*}"
+DISP_H="${PRIMARY_RES#*x}"
 
+# 1. Atualiza ~/.config/labwc/rc.xml
+#    - 1 tela: MoveTo 0,0 + ResizeTo WxH (garante preenchimento em tela cheia)
+#    - 2+ telas: remove MoveTo/ResizeTo para o reims-vgpu posicionar cada janela em seu monitor!
 if [[ "${DO_RC}" -eq 1 ]]; then
   mkdir -p "${HOME}/.config/labwc"
-  if [[ ! -f "${RC_FILE}" ]] || ! grep -q "ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\"" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null; then
+  if [[ "${DISP_COUNT}" -ge 2 ]]; then
+    WINDOW_RULE_BLOCK='    <windowRule identifier="*" serverDecoration="no" />'
+    RC_MARKER="serverDecoration=\"no\" />"
+  else
+    WINDOW_RULE_BLOCK="    <windowRule identifier=\"*\" serverDecoration=\"no\">
+      <action name=\"MoveTo\" x=\"0\" y=\"0\"/>
+      <action name=\"ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\"/>
+    </windowRule>"
+    RC_MARKER="ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\""
+  fi
+
+  if [[ ! -f "${RC_FILE}" ]] || ! grep -q "${RC_MARKER}" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null; then
     cat > "${RC_FILE}" <<EOF
 <?xml version="1.0"?>
 <labwc_config>
@@ -107,10 +160,7 @@ if [[ "${DO_RC}" -eq 1 ]]; then
     <gap>0</gap>
   </core>
   <windowRules>
-    <windowRule identifier="*" serverDecoration="no">
-      <action name="MoveTo" x="0" y="0"/>
-      <action name="ResizeTo" width="${DISP_W}" height="${DISP_H}"/>
-    </windowRule>
+${WINDOW_RULE_BLOCK}
   </windowRules>
   <libinput>
     <device category="touchpad">
@@ -130,7 +180,7 @@ if [[ "${DO_RC}" -eq 1 ]]; then
     <keybind key="A-F11"><action name="None" /></keybind>
     <keybind key="W-Tab"><action name="None" /></keybind>
     <keybind key="W-space"><action name="None" /></keybind>
-    <!-- Libera teclas de volume e brilho para passar direto ao macOS (como no cage) -->
+    <!-- Libera teclas de volume e brilho para passar direto ao macOS -->
     <keybind key="XF86AudioRaiseVolume"><action name="None" /></keybind>
     <keybind key="XF86AudioLowerVolume"><action name="None" /></keybind>
     <keybind key="XF86AudioMute"><action name="None" /></keybind>
@@ -145,9 +195,25 @@ EOF
   fi
 fi
 
+# 2. Sincroniza automaticamente telas, resolucoes e refresh-rate nativos no reims-ctl
+if [[ -n "${SYNC_VM}" ]] && command -v reims-ctl >/dev/null 2>&1; then
+  VM_TOML="${VMS_DIR}/${SYNC_VM}/vm.toml"
+  if [[ -f "${VM_TOML}" ]]; then
+    # So altera se a VM nao estiver rodando
+    if ! reims-ctl list 2>/dev/null | grep -iE "(^|[[:space:]])${SYNC_VM}([[:space:]]|$)" | grep -qiE "running|active"; then
+      ARGS=(set "${SYNC_VM}" --displays "${DISP_COUNT}" --resolution "${RES_CSV}" --borderless true)
+      if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        ARGS+=(--refresh-rate "${SAVED_HZ}")
+      fi
+      echo "==> Sincronizando ${DISP_COUNT} tela(s) (${RES_CSV}) na VM '${SYNC_VM}'..."
+      reims-ctl "${ARGS[@]}" >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+
+# 3. Aplica/confirma a taxa de atualizacao (Hz) salva via wlr-randr quando em sessao Wayland
 if [[ "${DO_HZ}" -eq 1 ]] && command -v wlr-randr >/dev/null 2>&1; then
   if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-    # Auto-detecta socket Wayland caso WAYLAND_DISPLAY ainda nao esteja exportado
     if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
       UID_NUM="$(id -u)"
       if [[ -d "/run/user/${UID_NUM}" ]]; then
@@ -159,7 +225,6 @@ if [[ "${DO_HZ}" -eq 1 ]] && command -v wlr-randr >/dev/null 2>&1; then
       fi
     fi
 
-    # Aguarda o labwc expor o conector no wlr-randr (ate ~5s) antes de desistir
     if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
       MAX_TRIES=10
       [[ "${ENSURE_ONLY}" -eq 1 ]] && MAX_TRIES=1

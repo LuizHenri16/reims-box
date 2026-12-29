@@ -213,5 +213,31 @@ class TestTerminalHelper(unittest.TestCase):
                 self.assertFalse(r5["ok"])
 
 
+class TestMultiMonitorHelpers(unittest.TestCase):
+    def test_detect_connected_drm_connectors_orders_edp_first(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            drm = Path(td)
+            dp = drm / "card1-DP-1"
+            dp.mkdir()
+            (dp / "status").write_text("connected\n", encoding="utf-8")
+            (dp / "modes").write_text("2560x1440\n1920x1080\n", encoding="utf-8")
+            edp = drm / "card1-eDP-1"
+            edp.mkdir()
+            (edp / "status").write_text("connected\n", encoding="utf-8")
+            (edp / "modes").write_text("1920x1080\n", encoding="utf-8")
+            hdmi = drm / "card1-HDMI-A-1"
+            hdmi.mkdir()
+            (hdmi / "status").write_text("disconnected\n", encoding="utf-8")
+
+            orig_path = app.Path
+            def fake_path(p: str):
+                return drm if p == "/sys/class/drm" else orig_path(p)
+
+            with patch.object(app, "Path", side_effect=fake_path):
+                conns = app._detect_connected_drm_connectors()
+            self.assertEqual([c["name"] for c in conns], ["eDP-1", "DP-1"])
+            self.assertEqual([c["resolution"] for c in conns], ["1920x1080", "2560x1440"])
+
+
 if __name__ == "__main__":
     unittest.main()
