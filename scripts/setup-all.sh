@@ -139,7 +139,12 @@ if [[ "${SKIP_WIFI}" -eq 0 && -x "${SCRIPT_DIR}/enable-wifi-nm.sh" ]]; then
   fi
 fi
 
-# 6. Boot Picker (rEFInd horizontal em UEFI, com tema GRUB como fallback Legacy/BIOS) e splash Plymouth
+# 6. mDNS (.local) + encaminhamento de portas SSH (Deskflow / LocalSend)
+if [[ -x "${SCRIPT_DIR}/enable-port-forward.sh" ]]; then
+  run_step "mDNS (.local) e port-forward SSH" "${SCRIPT_DIR}/enable-port-forward.sh"
+fi
+
+# 7. Boot Picker (rEFInd horizontal em UEFI, com tema GRUB como fallback Legacy/BIOS) e splash Plymouth
 if [[ -d /sys/firmware/efi && -x "${SCRIPT_DIR}/install-refind-theme.sh" ]]; then
   run_step "Boot Picker horizontal rEFInd (ReimsBox)" "${SCRIPT_DIR}/install-refind-theme.sh" --hide-grub
 elif [[ -x "${SCRIPT_DIR}/install-grub-theme.sh" && -d /boot/grub ]]; then

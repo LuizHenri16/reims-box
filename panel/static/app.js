@@ -1111,7 +1111,8 @@ async function refresh() {
     if (sLbl) sLbl.textContent = d.reims_available ? 'reims-ctl pronto' : 'reims-ctl ausente';
 
     const modelStr = d.host_model ? `${d.host_model} · ` : '';
-    document.getElementById('heroHost').textContent = d.hostname;
+    const mdnsStr = d.mdns_host ? ` (${d.mdns_host})` : '';
+    document.getElementById('heroHost').textContent = `${d.hostname}${mdnsStr}`;
     document.getElementById('heroGpu').textContent = `${modelStr}${d.gpu_name || 'GPU N/D'} · ${d.cpu_count} threads`;
     autostartEnabled = Boolean(d.autostart);
     autoCliEnabled = Boolean(d.auto_cli);

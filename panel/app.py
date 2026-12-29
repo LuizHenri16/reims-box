@@ -160,6 +160,7 @@ def get_disk_info() -> dict[str, Any]:
 
 
 def build_apps_catalog(host_hdr: str, bat_present: bool) -> list[dict[str, Any]]:
+    mdns_name = f"{platform.node().split('.')[0]}.local"
     return [
         {
             "id": "reimsbox-battery",
@@ -171,7 +172,18 @@ def build_apps_catalog(host_hdr: str, bat_present: bool) -> list[dict[str, Any]]
             "desc": "Indicador nativo na barra de menus do macOS (Swift + SF Symbols) com %, saúde, limite de carga (80/85/100%) e perfil térmico. Se oculta automaticamente em desktops sem bateria.",
             "install_cmd": f"curl -fsSL http://{host_hdr}/api/apps/battery/install.sh | bash",
             "download_url": "/api/apps/battery/install.sh",
-        }
+        },
+        {
+            "id": "reimsbox-deskflow-bridge",
+            "name": "ReimsBox Deskflow Bridge",
+            "version": "1.0.0",
+            "platform": "macOS 13+",
+            "badge": "LAN / NAT",
+            "available_for_host": True,
+            "desc": f"Expõe o Deskflow Server da VM (porta 24800) através do NAT do QEMU usando túnel reverso SSH automático. No cliente, conecte em {mdns_name}:24800.",
+            "install_cmd": f"curl -fsSL http://{host_hdr}/api/apps/deskflow/install.sh | bash",
+            "download_url": "/api/apps/deskflow/install.sh",
+        },
     ]
 
 
@@ -1867,6 +1879,79 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json({"apps": apps, "host_url": f"http://{host_hdr}"})
             return
 
+        if path == "/api/apps/deskflow/install.sh":
+            host_hdr = self.headers.get("Host") or f"127.0.0.1:{PORT}"
+            mdns_name = f"{platform.node().split('.')[0]}.local"
+            host_user = ENV.get("USER") or "reims"
+            script = f"""#!/usr/bin/env bash
+set -euo pipefail
+# Instala o ReimsBox Deskflow Bridge (tunel reverso SSH da porta 24800 para o host Debian)
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "Erro: execute este comando dentro da VM macOS do servidor Deskflow."
+  exit 1
+fi
+PORT="${{DESKFLOW_PORT:-24800}}"
+GW="$(route -n get default 2>/dev/null | awk '/gateway:/{{print $2}}' || true)"
+HOST_GW="${{GW:-10.0.2.2}}"
+HOST_USER="{host_user}"
+BIN_PATH="${{HOME}}/.local/bin/reimsbox-deskflow-bridge"
+AGENT_PLIST="${{HOME}}/Library/LaunchAgents/local.reimsbox.deskflow-bridge.plist"
+mkdir -p "${{HOME}}/.local/bin" "${{HOME}}/.ssh" "${{HOME}}/Library/LaunchAgents"
+
+if [[ ! -f "${{HOME}}/.ssh/id_ed25519" ]]; then
+  echo "==> Gerando chave SSH para o tunel automatico..."
+  ssh-keygen -t ed25519 -N "" -f "${{HOME}}/.ssh/id_ed25519" -C "reimsbox-deskflow-bridge"
+fi
+
+echo "==> Copiando chave publica para ${{HOST_USER}}@${{HOST_GW}} (pode pedir senha uma unica vez)..."
+ssh-copy-id -o StrictHostKeyChecking=accept-new "${{HOST_USER}}@${{HOST_GW}}" || true
+
+cat > "${{BIN_PATH}}" <<WRAP
+#!/usr/bin/env bash
+set -euo pipefail
+exec /usr/bin/ssh -N \\
+  -o ExitOnForwardFailure=yes \\
+  -o ServerAliveInterval=30 \\
+  -o ServerAliveCountMax=3 \\
+  -o StrictHostKeyChecking=accept-new \\
+  -R 0.0.0.0:${{PORT}}:127.0.0.1:${{PORT}} \\
+  "${{HOST_USER}}@${{HOST_GW}}"
+WRAP
+chmod +x "${{BIN_PATH}}"
+
+cat > "${{AGENT_PLIST}}" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.reimsbox.deskflow-bridge</string>
+  <key>ProgramArguments</key><array><string>${{BIN_PATH}}</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+</dict>
+</plist>
+PLIST
+
+launchctl bootout "gui/$(id -u)" "${{AGENT_PLIST}}" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$(id -u)" "${{AGENT_PLIST}}" >/dev/null 2>&1 || true
+
+echo ""
+echo "================================================================"
+echo " ReimsBox Deskflow Bridge instalado e ativo!"
+echo " No cliente Deskflow (outro Mac), conecte em:"
+echo "   {mdns_name}:${{PORT}}   (ou IP do host Debian)"
+echo "================================================================"
+"""
+            raw = script.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/x-shellscript; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="install-reimsbox-deskflow-bridge.sh"')
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if path == "/api/apps/battery/ReimsBattery.swift":
             src = Path(__file__).resolve().parent.parent / "macos" / "ReimsBattery.swift"
             if not src.is_file():
@@ -2025,6 +2110,7 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
             self.send_json(
                 {
                     "hostname": platform.node(),
+                    "mdns_host": f"{platform.node().split('.')[0]}.local",
                     "host_model": get_host_model(),
                     "kernel": platform.release(),
                     "cpu_count": cpu_cnt,
