@@ -20,6 +20,13 @@ Transforme qualquer **desktop ou notebook x86-64** (**Intel**, **AMD Radeon** ou
 
 ## Principais recursos
 
+<p align="center">
+  <img src="assets/features.svg" alt="Principais recursos do ReimsBox" width="100%" />
+</p>
+
+<details>
+<summary><strong>Ver lista detalhada</strong></summary>
+
 - **Detecção automática de GPU** em `install.sh`:
   - **Intel:** `intel-media-va-driver` + `firmware-sof-signed` (áudio 12ª geração+).
   - **AMD Radeon:** `firmware-amd-graphics`.
@@ -47,6 +54,8 @@ Transforme qualquer **desktop ou notebook x86-64** (**Intel**, **AMD Radeon** ou
   - **Sistema:** **Atualizar ReimsBox** (com auto-bootstrap Git em instalações via ISO), **Reparar tudo**, **Rede & Wi-Fi (`NetworkManager`)**, **Monitor & Taxa de Atualização (Hz)**, **GPU Vulkan (multi-GPU)**, modo de boot e **PIN opcional** (PBKDF2-HMAC-SHA256).
 - **CLI interativa (`reimsbox`)**: todas as funções principais no terminal, incluindo `reimsbox update`, `reimsbox repair` e `reimsbox panel`.
 - **Tema GRUB & splash Plymouth ReimsBox**: minimalista (grafite + menta + âmbar), mantendo o Windows no dual-boot (`os-prober`).
+
+</details>
 
 ---
 

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 326" width="960" height="326" role="img" aria-label="Principais recursos do ReimsBox">
+  <rect x="0" y="0" width="960" height="326" rx="18" fill="#141517"/>
+  <rect x="1" y="1" width="958" height="324" rx="17" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+
+  <!-- Card 1: GPU & Multi-GPU -->
+  <rect x="24" y="24" width="292" height="130" rx="14" fill="#1e1f22" stroke="#86efac" stroke-opacity="0.28"/>
+  <rect x="40" y="40" width="92" height="20" rx="10" fill="#86efac" fill-opacity="0.14"/>
+  <text x="86" y="54" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#86efac">GPU &amp; VULKAN</text>
+  <text x="40" y="84" font-family="system-ui,sans-serif" font-size="15.5" font-weight="700" fill="#f3f4f6">Intel, AMD &amp; NVIDIA</text>
+  <text x="40" y="106" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Auto-detecção · nvidia-open 580+/590+</text>
+  <text x="40" y="123" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Seletor Multi-GPU (VK_ICD_FILENAMES)</text>
+  <text x="40" y="140" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Cache persistente de shaders (2 GB)</text>
+
+  <!-- Card 2: First-boot & Setup -->
+  <rect x="334" y="24" width="292" height="130" rx="14" fill="#1e1f22" stroke="#f0a94c" stroke-opacity="0.28"/>
+  <rect x="350" y="40" width="98" height="20" rx="10" fill="#f0a94c" fill-opacity="0.16"/>
+  <text x="399" y="54" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#f0a94c">SETUP &amp; BOOT</text>
+  <text x="350" y="84" font-family="system-ui,sans-serif" font-size="15.5" font-weight="700" fill="#f3f4f6">First-boot animado</text>
+  <text x="350" y="106" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Checkpoints [✓] sem loop · GRUB no preseed</text>
+  <text x="350" y="123" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Setup unificado: reimsbox repair</text>
+  <text x="350" y="140" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Auto-bootstrap Git em ISOs</text>
+
+  <!-- Card 3: Performance & Anti-OOM -->
+  <rect x="644" y="24" width="292" height="130" rx="14" fill="#1e1f22" stroke="#f0837b" stroke-opacity="0.28"/>
+  <rect x="660" y="40" width="106" height="20" rx="10" fill="#f0837b" fill-opacity="0.15"/>
+  <text x="713" y="54" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#f0837b">PERFORMANCE</text>
+  <text x="660" y="84" font-family="system-ui,sans-serif" font-size="15.5" font-weight="700" fill="#f3f4f6">KVM leve &amp; Anti-OOM</text>
+  <text x="660" y="106" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">zram (zstd) + limite do journald</text>
+  <text x="660" y="123" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">THP madvise · dirty_ratio otimizado</text>
+  <text x="660" y="140" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Governor performance + renice/ionice</text>
+
+  <!-- Card 4: Display & Hz -->
+  <rect x="24" y="172" width="292" height="130" rx="14" fill="#1e1f22" stroke="#e9f59d" stroke-opacity="0.28"/>
+  <rect x="40" y="188" width="96" height="20" rx="10" fill="#e9f59d" fill-opacity="0.15"/>
+  <text x="88" y="202" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#e9f59d">TELA &amp; HERTZ</text>
+  <text x="40" y="232" font-family="system-ui,sans-serif" font-size="15.5" font-weight="700" fill="#f3f4f6">Monitor dinâmico</text>
+  <text x="40" y="254" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Resolução real (conector DRM ativo)</text>
+  <text x="40" y="271" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Seletor de Hz via EDID + wlr-randr</text>
+  <text x="40" y="288" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">REIMS_VGPU_WINDOW_REFRESH_RATE</text>
+
+  <!-- Card 5: Web Panel & Kiosk -->
+  <rect x="334" y="172" width="292" height="130" rx="14" fill="#1e1f22" stroke="#86efac" stroke-opacity="0.28"/>
+  <rect x="350" y="188" width="92" height="20" rx="10" fill="#86efac" fill-opacity="0.14"/>
+  <text x="396" y="202" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#86efac">PAINEL :8088</text>
+  <text x="350" y="232" font-family="system-ui,sans-serif" font-size="15.5" font-weight="700" fill="#f3f4f6">Web Mobile &amp; Kiosk</text>
+  <text x="350" y="254" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Telemetria ao vivo, sparkline &amp; DMI</text>
+  <text x="350" y="271" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">VMs, snapshots, Wi-Fi (NM) &amp; PIN</text>
+  <text x="350" y="288" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">100% Python stdlib · offline (PWA)</text>
+
+  <!-- Card 6: Audio & macOS Apps -->
+  <rect x="644" y="172" width="292" height="130" rx="14" fill="#1e1f22" stroke="#f0a94c" stroke-opacity="0.28"/>
+  <rect x="660" y="188" width="110" height="20" rx="10" fill="#f0a94c" fill-opacity="0.16"/>
+  <text x="715" y="202" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#f0a94c">ÁUDIO &amp; APPS</text>
+  <text x="660" y="232" font-family="system-ui,sans-serif" font-size="15.5" font-weight="700" fill="#f3f4f6">PipeWire &amp; macOS</text>
+  <text x="660" y="254" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">EQ 5 bandas · quantum configurável</text>
+  <text x="660" y="271" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Mic com supressão WebRTC / RNNoise</text>
+  <text x="660" y="288" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Aba Apps: ReimsBox Battery (Swift)</text>
+</svg>
