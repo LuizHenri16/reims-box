@@ -88,6 +88,117 @@ TASK_STATE: dict[str, Any] = {
     "finished_at": None,
 }
 
+TERM_LOCK = threading.Lock()
+TERM_STATE: dict[str, Any] = {
+    "cwd": str(HOME),
+    "history": [],
+}
+
+
+def exec_terminal_command(cmd: str, timeout: int = 30) -> dict[str, Any]:
+    raw = (cmd or "").strip()
+    if not raw:
+        return {"ok": False, "error": "Comando vazio."}
+    if len(raw) > 2000:
+        return {"ok": False, "error": "Comando muito longo (máx. 2000 chars)."}
+
+    with TERM_LOCK:
+        cwd = Path(TERM_STATE["cwd"])
+        if not cwd.is_dir():
+            cwd = HOME
+            TERM_STATE["cwd"] = str(cwd)
+
+    if raw == "clear":
+        return {
+            "ok": True,
+            "cmd": raw,
+            "cwd": str(cwd),
+            "output": "",
+            "clear": True,
+            "exit_code": 0,
+            "duration_ms": 0,
+        }
+
+    # Navegacao persistente de diretorio (ex.: "cd", "cd ~", "cd ~/reims-book")
+    cd_match = re.match(r"^cd(?:\s+(.+))?$", raw)
+    if cd_match and not any(op in raw for op in ("&&", "||", ";", "|")):
+        target_s = (cd_match.group(1) or "~").strip().strip("\"'")
+        target = Path(os.path.expanduser(target_s))
+        if not target.is_absolute():
+            target = (cwd / target).resolve()
+        else:
+            target = target.resolve()
+        if target.is_dir():
+            with TERM_LOCK:
+                TERM_STATE["cwd"] = str(target)
+                TERM_STATE["history"] = (TERM_STATE["history"] + [raw])[-30:]
+            return {
+                "ok": True,
+                "cmd": raw,
+                "cwd": str(target),
+                "output": "",
+                "exit_code": 0,
+                "duration_ms": 1,
+            }
+        return {
+            "ok": True,
+            "cmd": raw,
+            "cwd": str(cwd),
+            "output": f"cd: {target_s}: Diretório não encontrado",
+            "exit_code": 1,
+            "duration_ms": 1,
+        }
+
+    # Evita bloqueio esperando senha de sudo no terminal web sem TTY
+    t_env = ENV.copy()
+    t_env["TERM"] = "xterm-256color"
+    t_env["PAGER"] = "cat"
+    t_env["SYSTEMD_PAGER"] = "cat"
+    t_env["GIT_PAGER"] = "cat"
+    run_cmd_str = raw
+    if re.match(r"^sudo\s+", raw) and not re.match(r"^sudo\s+-[nS]", raw):
+        run_cmd_str = re.sub(r"^sudo\s+", "sudo -n ", raw, count=1)
+
+    t0 = time.monotonic()
+    try:
+        res = subprocess.run(
+            ["bash", "-lc", run_cmd_str],
+            cwd=str(cwd),
+            env=t_env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        output = (res.stdout or "") + (res.stderr or "")
+        rc = res.returncode
+    except subprocess.TimeoutExpired:
+        output = f"(tempo esgotado após {timeout}s)"
+        rc = 124
+    except OSError as exc:
+        output = str(exc)
+        rc = 127
+
+    dur_ms = int(round((time.monotonic() - t0) * 1000))
+    if len(output) > 32768:
+        output = output[:32768] + "\n... (saída truncada em 32 KB)"
+    if rc == 1 and "a password is required" in output.lower():
+        output += "\nDica: sudo exige senha sem TTY; use SSH/console local ou configure NOPASSWD para o comando."
+
+    with TERM_LOCK:
+        TERM_STATE["history"] = (TERM_STATE["history"] + [raw])[-30:]
+        cur_cwd = TERM_STATE["cwd"]
+
+    return {
+        "ok": True,
+        "cmd": raw,
+        "cwd": cur_cwd,
+        "output": output.rstrip("\n"),
+        "exit_code": rc,
+        "duration_ms": dur_ms,
+    }
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 _STATIC_FILES: dict[str, tuple[str, Path]] = {
@@ -1872,6 +1983,21 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json(get_setup_state())
             return
 
+        if path == "/api/terminal/info":
+            with TERM_LOCK:
+                cwd = TERM_STATE["cwd"]
+                hist = list(TERM_STATE["history"])
+            self.send_json(
+                {
+                    "user": ENV.get("USER") or "reims",
+                    "hostname": platform.node().split(".")[0],
+                    "mdns_host": f"{platform.node().split('.')[0]}.local",
+                    "cwd": cwd,
+                    "history": hist,
+                }
+            )
+            return
+
         if path == "/api/apps":
             host_hdr = self.headers.get("Host") or f"127.0.0.1:{PORT}"
             bat_present = bool(get_battery_info().get("present"))
@@ -2338,6 +2464,15 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                 presets[name] = [max(-12, min(12, int(x))) for x in raw_gains]
             save_custom_presets(presets)
             self.send_json({"ok": True, "presets": presets})
+            return
+
+        if path == "/api/terminal/exec":
+            cmd_str = str(body.get("cmd", ""))
+            result = exec_terminal_command(cmd_str)
+            if not result.get("ok"):
+                self.send_json(result, status=HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(result)
             return
 
         if path == "/api/system/repair":

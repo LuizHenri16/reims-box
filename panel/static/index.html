@@ -46,6 +46,10 @@
           <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           <span class="lbl">Sistema</span>
         </button>
+        <button class="nav-btn" data-tab="terminal" onclick="switchTab('terminal'); loadTerminalInfo()" title="Terminal do Host">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>
+          <span class="lbl">Term</span>
+        </button>
         <button class="nav-btn" data-tab="logs" onclick="switchTab('logs')" title="Diagnóstico & Logs">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
           <span class="lbl">Logs</span>
@@ -751,6 +755,45 @@
           <div class="callout" style="margin-top:14px">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
             <div>Os instaladores são servidos <strong>offline direto pelo ReimsBox</strong> na rede local — execute o comando copiado no Terminal dentro do macOS para instalar ou atualizar.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TERMINAL -->
+      <section id="tab-terminal" class="section">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Terminal do Host</h2>
+              <p class="card-sub" id="termPromptMeta">Execute comandos rápidos no Debian sem sair do painel</p>
+            </div>
+            <div class="btn-row" style="gap:8px">
+              <span class="status-pill" id="termStatusPill"><span class="dot"></span><span id="termStatusTxt">Pronto</span></span>
+              <button class="btn sm" onclick="clearTerminal()">Limpar</button>
+            </div>
+          </div>
+
+          <div class="btn-row" style="flex-wrap:wrap;gap:6px;margin-bottom:12px">
+            <button class="btn sm" onclick="runQuickTerm('free -h')">free -h</button>
+            <button class="btn sm" onclick="runQuickTerm('reims-ctl list')">reims-ctl list</button>
+            <button class="btn sm" onclick="runQuickTerm('uname -r')">uname -r</button>
+            <button class="btn sm" onclick="runQuickTerm('hostname -I')">hostname -I</button>
+            <button class="btn sm" onclick="runQuickTerm('ls -la /dev/dri')">/dev/dri</button>
+            <button class="btn sm" onclick="runQuickTerm('swapon --show 2>/dev/null || /usr/sbin/swapon --show')">swap/zram</button>
+            <button class="btn sm" onclick="runQuickTerm('WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | grep -v lock | head -n1 | xargs -r basename) wlr-randr')">wlr-randr</button>
+          </div>
+
+          <div id="termOutput" class="term-console" aria-live="polite"></div>
+
+          <form class="term-input-row" onsubmit="event.preventDefault(); execTerminal();">
+            <span class="term-prompt" id="termPrompt">$</span>
+            <input id="termCmdInput" type="text" autocomplete="off" spellcheck="false" placeholder="Digite um comando (ex.: ls -la, cat ~/.config/reims-book/display.json)" onkeydown="onTermKey(event)">
+            <button class="btn primary sm" id="termRunBtn" type="submit">Executar</button>
+          </form>
+
+          <div class="callout" style="margin-top:12px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <div>Comandos rodam como o usuário do painel (use <strong>↑/↓</strong> para histórico e <code>cd</code> para mudar de pasta). Ative um <strong>PIN</strong> em <strong>Sistema → Segurança</strong> se estiver em rede compartilhada.</div>
           </div>
         </div>
       </section>

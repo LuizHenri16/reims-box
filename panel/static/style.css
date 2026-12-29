@@ -503,6 +503,57 @@ main {
   );
 }
 
+/* Embedded Host Terminal */
+.term-console {
+  background: #0d0e11;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  min-height: 280px;
+  max-height: 460px;
+  overflow-y: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: .8rem;
+  line-height: 1.5;
+  color: #e5e7eb;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.term-entry { margin-bottom: 12px; }
+.term-entry:last-child { margin-bottom: 0; }
+.term-cmd-line { color: var(--mint); font-weight: 600; }
+.term-cmd-line .term-meta { color: var(--muted); font-weight: 400; font-size: .72rem; margin-left: 8px; }
+.term-cmd-line.err { color: var(--coral); }
+.term-out { margin: 4px 0 0; font-family: inherit; color: #d1d5db; white-space: pre-wrap; word-break: break-word; }
+.term-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  background: #0d0e11;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 6px 8px 6px 12px;
+}
+.term-prompt {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: .82rem;
+  color: var(--lime);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.term-input-row input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: .84rem;
+  color: var(--text);
+  outline: none;
+  padding: 6px 4px;
+}
+
 /* Live Telemetry Grid (Monitoring Upgrade) */
 .telemetry-grid {
   display: grid;

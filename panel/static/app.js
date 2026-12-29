@@ -5,6 +5,7 @@ const TITLES = {
   audio: ['Áudio & Equalizador', 'Perfis PipeWire, volume, latência, teste e EQ'],
   apps: ['Apps macOS', 'Complementos nativos para instalar ou atualizar dentro da VM'],
   system: ['Sistema', 'Atualizações, GPU Vulkan, segurança e energia'],
+  terminal: ['Terminal', 'Console rápido do host Debian (sem sair do painel)'],
   logs: ['Diagnóstico & Logs', 'reims-ctl doctor, Vulkan, USB e console ao vivo']
 };
 
@@ -255,6 +256,121 @@ async function connectWifi() {
   document.getElementById('wifiPass').value = '';
   toast(d.message || `Conectado em "${ssid}"!`);
   loadWifi(false);
+}
+
+let termHistory = [];
+let termHistIdx = -1;
+let termPromptBase = '$';
+
+async function loadTerminalInfo() {
+  const meta = document.getElementById('termPromptMeta');
+  const pr = document.getElementById('termPrompt');
+  const out = document.getElementById('termOutput');
+  if (!meta || !pr) return;
+  try {
+    const r = await fetch('/api/terminal/info');
+    if (!r.ok) return;
+    const d = await r.json();
+    const shortCwd = String(d.cwd || '~').replace(/^\/home\/[^/]+/, '~');
+    termPromptBase = `${d.user}@${d.hostname}`;
+    pr.textContent = `${shortCwd} $`;
+    meta.textContent = `${termPromptBase} (${d.mdns_host || ''}) · ${d.cwd}`;
+    if (Array.isArray(d.history)) {
+      termHistory = d.history;
+      termHistIdx = termHistory.length;
+    }
+    if (out && !out.innerHTML.trim()) {
+      out.innerHTML = `<div class="term-entry"><div class="term-out" style="color:var(--muted)">ReimsBox Terminal pronto — ${esc(termPromptBase)}:${esc(shortCwd)}</div></div>`;
+    }
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+function clearTerminal() {
+  const out = document.getElementById('termOutput');
+  if (out) out.innerHTML = '';
+}
+
+function runQuickTerm(cmd) {
+  const inp = document.getElementById('termCmdInput');
+  if (!inp) return;
+  inp.value = cmd;
+  execTerminal();
+}
+
+function onTermKey(ev) {
+  const inp = document.getElementById('termCmdInput');
+  if (!inp) return;
+  if (ev.key === 'ArrowUp') {
+    if (!termHistory.length) return;
+    ev.preventDefault();
+    termHistIdx = Math.max(0, termHistIdx - 1);
+    inp.value = termHistory[termHistIdx] || '';
+  } else if (ev.key === 'ArrowDown') {
+    if (!termHistory.length) return;
+    ev.preventDefault();
+    termHistIdx = Math.min(termHistory.length, termHistIdx + 1);
+    inp.value = termHistIdx < termHistory.length ? termHistory[termHistIdx] : '';
+  }
+}
+
+async function execTerminal() {
+  const inp = document.getElementById('termCmdInput');
+  const out = document.getElementById('termOutput');
+  const btn = document.getElementById('termRunBtn');
+  const pill = document.getElementById('termStatusPill');
+  const stTxt = document.getElementById('termStatusTxt');
+  const pr = document.getElementById('termPrompt');
+  const meta = document.getElementById('termPromptMeta');
+  if (!inp || !out) return;
+  const cmd = inp.value.trim();
+  if (!cmd) return;
+  inp.value = '';
+  termHistory.push(cmd);
+  if (termHistory.length > 50) termHistory.shift();
+  termHistIdx = termHistory.length;
+
+  if (btn) btn.disabled = true;
+  if (pill && stTxt) { pill.className = 'status-pill warn'; stTxt.textContent = 'Executando...'; }
+
+  try {
+    const r = await fetch('/api/terminal/exec', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ cmd })
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      toast(d.error || 'Erro ao executar comando', 'err');
+      if (pill && stTxt) { pill.className = 'status-pill err'; stTxt.textContent = 'Erro'; }
+      return;
+    }
+    if (d.clear) {
+      out.innerHTML = '';
+    } else {
+      const shortCwd = String(d.cwd || '~').replace(/^\/home\/[^/]+/, '~');
+      if (pr) pr.textContent = `${shortCwd} $`;
+      if (meta) meta.textContent = `${termPromptBase} · ${d.cwd}`;
+      const ok = d.exit_code === 0;
+      const entry = document.createElement('div');
+      entry.className = 'term-entry';
+      entry.innerHTML = `<div class="term-cmd-line ${ok ? '' : 'err'}">${esc(shortCwd)} $ ${esc(cmd)}<span class="term-meta">exit ${d.exit_code} · ${d.duration_ms}ms</span></div>`
+        + (d.output ? `<pre class="term-out">${esc(d.output)}</pre>` : '');
+      out.appendChild(entry);
+      out.scrollTop = out.scrollHeight;
+    }
+    if (pill && stTxt) {
+      pill.className = d.exit_code === 0 ? 'status-pill ok' : 'status-pill err';
+      stTxt.textContent = d.exit_code === 0 ? 'OK' : `Exit ${d.exit_code}`;
+    }
+  } catch (e) {
+    toast('Falha de conexão com o host', 'err');
+    if (pill && stTxt) { pill.className = 'status-pill err'; stTxt.textContent = 'Offline'; }
+  } finally {
+    if (btn) btn.disabled = false;
+    inp.focus();
+  }
 }
 
 async function loadSetupState() {
