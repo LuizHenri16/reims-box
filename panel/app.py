@@ -1720,6 +1720,7 @@ cat > "${{APP_DIR}}/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+codesign --force --deep --sign - "${{APP_DIR}}" >/dev/null 2>&1 || true
 cat > "${{AGENT_PLIST}}" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

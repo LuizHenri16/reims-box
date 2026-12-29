@@ -106,35 +106,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func refresh() {
-        guard let url = URL(string: "\(baseURL)/api/battery") else { return }
+        let targetURL = "\(baseURL)/api/battery"
+        guard let url = URL(string: targetURL) else { return }
         var req = URLRequest(url: url, timeoutInterval: 4.0)
         req.cachePolicy = .reloadIgnoringLocalCacheData
         URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                if let err = err {
-                    // Se o host ja mostrou que nao tem bateria, mantem oculto
+            guard let self = self else { return }
+            if err == nil,
+               let data = data,
+               let http = resp as? HTTPURLResponse,
+               http.statusCode == 200,
+               let decoded = try? JSONDecoder().decode(BatteryResponse.self, from: data) {
+                DispatchQueue.main.async {
+                    self.handleDecoded(decoded)
+                }
+                return
+            }
+            // Fallback via /usr/bin/curl (evita bloqueio de Local Network / ATS do macOS 15+ em LaunchAgent)
+            DispatchQueue.global(qos: .utility).async {
+                if let curlData = self.fetchViaCurl(targetURL),
+                   let decoded = try? JSONDecoder().decode(BatteryResponse.self, from: curlData) {
+                    DispatchQueue.main.async {
+                        self.handleDecoded(decoded)
+                    }
+                    return
+                }
+                DispatchQueue.main.async {
                     if let prev = self.lastResponse, !prev.battery.present {
                         return
                     }
-                    self.renderOffline(err.localizedDescription)
-                    return
+                    let msg = err?.localizedDescription ?? "Sem resposta de \(self.baseURL)"
+                    self.renderOffline(msg)
                 }
-                guard let data = data,
-                      let http = resp as? HTTPURLResponse,
-                      http.statusCode == 200,
-                      let decoded = try? JSONDecoder().decode(BatteryResponse.self, from: data) else {
-                    self.renderOffline("Sem resposta de \(self.baseURL)")
-                    return
-                }
-                self.lastResponse = decoded
-                if !decoded.battery.present {
-                    self.hideStatusItem()
-                    return
-                }
-                self.renderBattery(decoded)
             }
         }.resume()
+    }
+
+    private func handleDecoded(_ decoded: BatteryResponse) {
+        self.lastResponse = decoded
+        if !decoded.battery.present {
+            self.hideStatusItem()
+            return
+        }
+        self.renderBattery(decoded)
+    }
+
+    private func fetchViaCurl(_ urlStr: String) -> Data? {
+        let task = Process()
+        let pipe = Pipe()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        task.arguments = ["-fsS", "-m", "4", urlStr]
+        task.standardOutput = pipe
+        task.standardError = FileHandle.nullDevice
+        guard (try? task.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        return task.terminationStatus == 0 && !data.isEmpty ? data : nil
     }
 
     private func renderOffline(_ reason: String) {

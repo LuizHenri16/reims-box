@@ -59,6 +59,9 @@ cat > "${PLIST_PATH}" <<'EOF'
 </plist>
 EOF
 
+echo "==> Assinando app localmente (ad-hoc)..."
+codesign --force --deep --sign - "${APP_DIR}" >/dev/null 2>&1 || true
+
 echo "==> Configurando inicio automatico no login (LaunchAgent)..."
 mkdir -p "${HOME}/Library/LaunchAgents"
 cat > "${AGENT_PLIST}" <<EOF
