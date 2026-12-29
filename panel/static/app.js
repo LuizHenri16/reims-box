@@ -3,6 +3,7 @@ const TITLES = {
   vms: ['Máquinas Virtuais', 'Gerencie, ligue ou ajuste CPU, RAM e disco'],
   create: ['Criar Nova VM', 'Escolha o macOS (Sequoia ou Tahoe) e os recursos'],
   audio: ['Áudio & Equalizador', 'Perfis PipeWire, volume, latência, teste e EQ'],
+  apps: ['Apps macOS', 'Complementos nativos para instalar ou atualizar dentro da VM'],
   system: ['Sistema', 'Atualizações, GPU Vulkan, segurança e energia'],
   logs: ['Diagnóstico & Logs', 'reims-ctl doctor, Vulkan, USB e console ao vivo']
 };
@@ -254,6 +255,59 @@ async function connectWifi() {
   document.getElementById('wifiPass').value = '';
   toast(d.message || `Conectado em "${ssid}"!`);
   loadWifi(false);
+}
+
+async function loadApps() {
+  const box = document.getElementById('appsGrid');
+  if (!box) return;
+  try {
+    const r = await fetch('/api/apps');
+    const d = await r.json();
+    const apps = d.apps || [];
+    if (!apps.length) {
+      box.innerHTML = '<div class="empty">Nenhum app disponível no momento.</div>';
+      return;
+    }
+    box.innerHTML = apps.map(a => {
+      const cmd = String(a.install_cmd || '');
+      const badgeCls = a.available_for_host ? 'mini-badge ok' : 'mini-badge';
+      return `
+        <div class="vm-card">
+          <div class="vm-head">
+            <div>
+              <div class="vm-name">${esc(a.name)} <span class="${badgeCls}" style="margin-left:6px;vertical-align:middle">${esc(a.badge || 'App')}</span></div>
+              <div class="vm-sub">v${esc(a.version)} · ${esc(a.platform)}</div>
+            </div>
+          </div>
+          <p style="margin:0 0 12px;font-size:.83rem;color:var(--text-2);line-height:1.45">${esc(a.desc)}</p>
+          <div style="background:var(--well);border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-bottom:10px;font-family:ui-monospace,monospace;font-size:.74rem;color:var(--text-2);overflow-x:auto;white-space:nowrap">${esc(cmd)}</div>
+          <div class="btn-row">
+            <button class="btn primary sm" style="flex:1" onclick="copyText(${JSON.stringify(cmd).replace(/"/g, '&quot;')}, 'Comando de instalação copiado!')">Copiar comando</button>
+            <a class="btn sm" href="${esc(a.download_url)}" style="text-decoration:none">Baixar .sh</a>
+          </div>
+        </div>`;
+    }).join('');
+  } catch (e) {
+    box.innerHTML = '<div class="empty">Erro ao carregar lista de apps.</div>';
+  }
+}
+
+async function copyText(text, okMsg = 'Copiado!') {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toast(okMsg);
+  } catch (e) {
+    toast('Não foi possível copiar automaticamente.', 'warn');
+  }
 }
 
 async function runHostRepair() {

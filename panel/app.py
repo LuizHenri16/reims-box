@@ -1646,6 +1646,100 @@ class PanelHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/apps":
+            host_hdr = self.headers.get("Host") or f"127.0.0.1:{PORT}"
+            bat_present = bool(get_battery_info().get("present"))
+            apps = [
+                {
+                    "id": "reimsbox-battery",
+                    "name": "ReimsBox Battery",
+                    "version": "1.0.0",
+                    "platform": "macOS 13+",
+                    "badge": "Notebook" if bat_present else "Oculta em desktop",
+                    "available_for_host": bat_present,
+                    "desc": "Indicador nativo na barra de menus do macOS (Swift + SF Symbols) com %, saúde, limite de carga (80/85/100%) e perfil térmico. Se oculta automaticamente em desktops sem bateria.",
+                    "install_cmd": f"curl -fsSL http://{host_hdr}/api/apps/battery/install.sh | bash",
+                    "download_url": "/api/apps/battery/install.sh",
+                }
+            ]
+            self.send_json({"apps": apps, "host_url": f"http://{host_hdr}"})
+            return
+
+        if path == "/api/apps/battery/ReimsBattery.swift":
+            src = Path(__file__).resolve().parent.parent / "macos" / "ReimsBattery.swift"
+            if not src.is_file():
+                self.send_json({"error": "ReimsBattery.swift não encontrado"}, status=HTTPStatus.NOT_FOUND)
+                return
+            raw = src.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path == "/api/apps/battery/install.sh":
+            host_hdr = self.headers.get("Host") or f"127.0.0.1:{PORT}"
+            script = f"""#!/usr/bin/env bash
+set -euo pipefail
+BASE_URL="http://{host_hdr}"
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "Erro: execute este comando dentro da VM macOS."
+  exit 1
+fi
+if ! command -v swiftc >/dev/null 2>&1; then
+  echo "Erro: Command Line Tools ausentes. Rode: xcode-select --install"
+  exit 1
+fi
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${{TMP_DIR}}"' EXIT
+echo "==> Baixando ReimsBattery.swift de ${{BASE_URL}}..."
+curl -fsSL "${{BASE_URL}}/api/apps/battery/ReimsBattery.swift" -o "${{TMP_DIR}}/ReimsBattery.swift"
+APP_DIR="${{HOME}}/Applications/ReimsBoxBattery.app"
+BIN_PATH="${{APP_DIR}}/Contents/MacOS/ReimsBoxBattery"
+AGENT_PLIST="${{HOME}}/Library/LaunchAgents/local.reimsbox.battery.plist"
+mkdir -p "${{HOME}}/.config" "${{APP_DIR}}/Contents/MacOS" "${{HOME}}/Library/LaunchAgents"
+echo "${{BASE_URL}}" > "${{HOME}}/.config/reimsbox-host"
+echo "==> Compilando ReimsBoxBattery.app..."
+swiftc -O -framework Cocoa "${{TMP_DIR}}/ReimsBattery.swift" -o "${{BIN_PATH}}"
+cat > "${{APP_DIR}}/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>ReimsBoxBattery</string>
+  <key>CFBundleIdentifier</key><string>local.reimsbox.battery</string>
+  <key>CFBundleName</key><string>ReimsBox Battery</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+PLIST
+cat > "${{AGENT_PLIST}}" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.reimsbox.battery</string>
+  <key>ProgramArguments</key><array><string>${{BIN_PATH}}</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><false/>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$(id -u)" "${{AGENT_PLIST}}" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$(id -u)" "${{AGENT_PLIST}}" >/dev/null 2>&1 || open "${{APP_DIR}}"
+echo "ReimsBox Battery instalado/atualizado na barra de menus!"
+"""
+            raw = script.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/x-shellscript; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="install-reimsbox-battery.sh"')
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if path == "/api/vm/snapshots":
             qs = parse_qs(parsed.query)
             vm = str(qs.get("vm", [""])[0]).strip()

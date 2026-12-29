@@ -38,6 +38,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
           <span class="lbl">Áudio</span>
         </button>
+        <button class="nav-btn" data-tab="apps" onclick="switchTab('apps'); loadApps()" title="Apps & Utilitários macOS">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+          <span class="lbl">Apps</span>
+        </button>
         <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); loadDisplay(); checkUpdate(false); loadWifi(false)" title="Sistema & Atualizações">
           <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           <span class="lbl">Sistema</span>
@@ -711,6 +715,26 @@
                 Desligar host
               </button>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- APPS & UTILITARIOS MACOS -->
+      <section id="tab-apps" class="section">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Apps &amp; Utilitários para macOS</h2>
+              <p class="card-sub">Instale ou atualize complementos leves diretamente dentro da VM pela rede local</p>
+            </div>
+            <button class="btn sm" onclick="withLoading(this, loadApps)">Atualizar lista</button>
+          </div>
+          <div id="appsGrid" class="even-grid">
+            <div style="font-size:.84rem;color:var(--muted)">Carregando catálogo...</div>
+          </div>
+          <div class="callout" style="margin-top:14px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <div>Os instaladores são servidos <strong>offline direto pelo ReimsBox</strong> na rede local — execute o comando copiado no Terminal dentro do macOS para instalar ou atualizar.</div>
           </div>
         </div>
       </section>

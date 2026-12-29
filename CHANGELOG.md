@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Adicionado
+- **Página "Apps" na sidebar do painel web (`panel/app.py`, `panel/static/`):** catálogo offline para instalar/atualizar utilitários nativos macOS pela rede local (`GET /api/apps`, `/api/apps/battery/install.sh` e `/api/apps/battery/ReimsBattery.swift`), já trazendo o **ReimsBox Battery**.
 - **Indicador nativo de bateria na barra de menus do macOS (`macos/ReimsBattery.swift` + `macos/install-battery-menubar.sh`):** app leve em Swift/AppKit (`~10 MB` RAM) que consulta `GET /api/battery` no host Debian, exibe ícone SF Symbols + `%` + saúde + limite de carga (`80%` / `85%` / `100%`) + perfil térmico e **se oculta automaticamente** em desktops sem bateria.
 - **First-boot animado estilo appliance (`iso/reims-firstboot.sh`):** exibe checklist limpa com spinner, tempo por etapa e ícones `[✓]` / `[!]` / `[✗]` (com fallback ASCII), gravando toda a saída detalhada em `/var/log/reims-book-firstboot.log` e estado em `/var/lib/reimsbox/state.json`.
 - **Otimizações de runtime KVM / Vulkan / CPU:** cache persistente de shaders (`MESA_SHADER_CACHE_MAX_SIZE=2G`, `__GL_SHADER_DISK_CACHE_SIZE=2G`), I/O `dirty_background_ratio=5` / `dirty_ratio=15`, `transparent_hugepage=madvise`, governor `performance` enquanto a VM roda (restaurado ao sair) e log persistente em `~/.local/state/reims-book/last-session.log`.
