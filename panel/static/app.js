@@ -506,12 +506,13 @@ function renderDisplayPreview(d) {
     selectedMonName = d.primary || mons[0].name;
   }
 
-  // Calcula bounding box proporcional usando preview_x/preview_y (ou x/y)
+  // Calcula bounding box proporcional usando dimensoes logicas (w/scale, h/scale)
   const boxes = mons.map(m => {
     const px = Number(m.preview_x ?? m.x ?? 0);
     const py = Number(m.preview_y ?? m.y ?? 0);
-    const pw = Math.max(640, Number(m.w || 1920));
-    const ph = Math.max(480, Number(m.h || 1080));
+    const sc = Number(m.scale || 1) > 0 ? Number(m.scale || 1) : 1;
+    const pw = Math.max(480, Math.round(Number(m.w || 1920) / sc));
+    const ph = Math.max(360, Math.round(Number(m.h || 1080) / sc));
     return { m, px, py, pw, ph };
   });
   const minX = Math.min(...boxes.map(b => b.px));
@@ -643,12 +644,18 @@ async function loadDisplay() {
       if (layBox) layBox.style.opacity = curMode === 'extend' ? '1' : '.45';
     }
     if (note) {
+      const hiddenMons = mons.filter(m => m.enabled_in_mode === false).map(m => m.name);
+      const modeNames = { internal: 'Só interna', external: 'Só externa', mirror: 'Espelhar', extend: 'Estender' };
+      const modeWarn = (mons.length >= 2 && hiddenMons.length)
+        ? `Modo atual: ${modeNames[d.mode] || d.mode} (${hiddenMons.join(', ')} desligada — editar essa tela volta para Estender). `
+        : '';
+      const hotkeyTip = mons.length >= 2 ? ' Dica: Ctrl+Alt+Tab alterna entre as telas da VM se desconectar o monitor externo.' : '';
       if (d.wayland_active) {
-        note.textContent = 'Sessão Wayland ativa (wlr-randr) — alterações são aplicadas imediatamente em cada monitor.';
+        note.textContent = modeWarn + 'Sessão Wayland ativa (wlr-randr) — alterações são aplicadas imediatamente em cada monitor.' + hotkeyTip;
       } else if (d.rates_source === 'edid') {
-        note.textContent = 'Taxas lidas direto do EDID — as configurações salvas serão aplicadas automaticamente ao abrir o painel ou a VM.';
+        note.textContent = modeWarn + 'Taxas lidas direto do EDID — as configurações salvas serão aplicadas automaticamente ao abrir o painel ou a VM.' + hotkeyTip;
       } else {
-        note.textContent = 'As configurações salvas serão aplicadas automaticamente ao abrir o painel ou a VM.';
+        note.textContent = modeWarn + 'As configurações salvas serão aplicadas automaticamente ao abrir o painel ou a VM.' + hotkeyTip;
       }
     }
   } catch (e) {
@@ -664,7 +671,8 @@ async function postDisplay(payload, okFallback) {
   });
   const d = await r.json();
   if (!r.ok) {
-    toast(d.error || 'Erro ao aplicar configuração de tela', 'err');
+    toast(d.error || 'Erro ao aplicar configuração de tela', 'err', 6000);
+    loadDisplay();
     return;
   }
   toast(d.message || okFallback);
@@ -1412,6 +1420,10 @@ async function refresh() {
 
     lastVms = d.vms || [];
     bootVmName = d.boot_vm || 'mac';
+    const wlSel = document.getElementById('wlVmSelect');
+    if (wlSel && !wlSel.options.length && lastVms.length) {
+      wlSel.innerHTML = lastVms.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('');
+    }
     const pinOn = Boolean(d.pin_enabled);
     document.getElementById('pinStatusTxt').textContent = pinOn ? 'PIN ativado (protegido)' : 'Sem PIN configurado';
     document.getElementById('removePinBtn').style.display = pinOn ? 'inline-flex' : 'none';

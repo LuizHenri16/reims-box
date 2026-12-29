@@ -83,15 +83,15 @@ if drm.is_dir():
             continue
         cd = sf.parent
         name = re.sub(r"^card\d+-", "", cd.name)
-        res = "1920x1080"
+        valid_modes = []
         mf = cd / "modes"
         if mf.is_file():
             for line in mf.read_text(encoding="utf-8", errors="ignore").splitlines():
                 m = line.strip()
-                if re.match(r"^\d+x\d+$", m):
-                    res = m
-                    break
-        item = {"name": name, "native_res": res}
+                if re.match(r"^\d+x\d+$", m) and m not in valid_modes:
+                    valid_modes.append(m)
+        res = valid_modes[0] if valid_modes else "1920x1080"
+        item = {"name": name, "native_res": res, "valid_modes": valid_modes}
         (edp if name.startswith("eDP-") else ext).append(item)
 
 mons = (edp + ext)[:4]
@@ -106,15 +106,20 @@ if primary not in names:
 # Ordena com o monitor principal primeiro (Display 0 do reims-vgpu)
 ordered = [m for m in mons if m["name"] == primary] + [m for m in mons if m["name"] != primary]
 
-# Aplica overrides individuais
+# Aplica overrides individuais (ignora resolucao invalida para evitar vazamento entre telas)
 for m in ordered:
     oc = outputs_cfg.get(m["name"]) if isinstance(outputs_cfg.get(m["name"]), dict) else {}
     s_res = str(oc.get("resolution") or (cfg.get("resolution") if m["name"] == primary else "") or "").strip()
-    m["res"] = s_res if re.match(r"^\d+x\d+$", s_res) else m["native_res"]
+    valid_modes = m.get("valid_modes") or []
+    if re.match(r"^\d+x\d+$", s_res) and (not valid_modes or s_res in valid_modes):
+        m["res"] = s_res
+    else:
+        m["res"] = m["native_res"]
     s_hz = oc.get("refresh_hz") if oc.get("refresh_hz") not in (None, "") else (cfg.get("refresh_hz") if m["name"] == primary else None)
     m["hz"] = float(s_hz) if s_hz not in (None, "") else None
     s_sc = oc.get("scale")
-    m["scale"] = float(s_sc) if s_sc not in (None, "") else 1.0
+    sc_val = float(s_sc) if s_sc not in (None, "") else 1.0
+    m["scale"] = sc_val if sc_val > 0 else 1.0
 
 # Filtra ativos conforme modo
 if mode == "internal":
@@ -126,7 +131,7 @@ else:
 active_names = {m["name"] for m in active}
 disabled = [m["name"] for m in ordered if m["name"] not in active_names and m["name"]]
 
-# Calcula posicoes
+# Calcula posicoes usando dimensoes logicas (divididas pela escala)
 if mode == "mirror":
     pos_map = {m["name"]: (0, 0) for m in active}
 elif len(active) == 1:
@@ -135,7 +140,9 @@ else:
     dims = []
     for m in active:
         mm = re.match(r"^(\d+)x(\d+)$", m["res"])
-        dims.append((m["name"], int(mm.group(1)), int(mm.group(2))) if mm else (m["name"], 1920, 1080))
+        rw, rh = (int(mm.group(1)), int(mm.group(2))) if mm else (1920, 1080)
+        sc = float(m.get("scale") or 1.0) or 1.0
+        dims.append((m["name"], max(1, int(round(rw / sc))), max(1, int(round(rh / sc)))))
     pn, pw, ph = dims[0]
     raw = [(pn, 0, 0)]
     if layout == "above":
@@ -165,6 +172,15 @@ for m in active:
     px, py = pos_map.get(m["name"], (0, 0))
     m["x"], m["y"] = px, py
 
+# So trava --refresh-rate unico no reims-ctl quando ha 1 tela ou todas usam o mesmo Hz
+hz_vals = [m["hz"] for m in active]
+if len(active) == 1:
+    sync_hz = hz_vals[0]
+elif all(v is not None for v in hz_vals) and len({round(v, 1) for v in hz_vals}) == 1:
+    sync_hz = hz_vals[0]
+else:
+    sync_hz = None
+
 print(json.dumps({
     "mode": mode,
     "layout": layout,
@@ -175,13 +191,14 @@ print(json.dumps({
     "res_csv": ",".join(m["res"] for m in active),
     "primary_res": active[0]["res"],
     "primary_hz": active[0]["hz"],
+    "sync_hz": sync_hz,
 }))
 PY
 )"
 
 DISP_COUNT="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["display_count"])' "${PLAN_JSON}")"
 PRIMARY_RES="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["primary_res"])' "${PLAN_JSON}")"
-PRIMARY_HZ="$(python3 -c 'import json,sys; v=json.loads(sys.argv[1])["primary_hz"]; print("" if v is None else v)' "${PLAN_JSON}")"
+SYNC_HZ="$(python3 -c 'import json,sys; v=json.loads(sys.argv[1])["sync_hz"]; print("auto" if v is None else v)' "${PLAN_JSON}")"
 RES_CSV="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["res_csv"])' "${PLAN_JSON}")"
 DISP_W="${PRIMARY_RES%x*}"
 DISP_H="${PRIMARY_RES#*x}"
@@ -200,7 +217,7 @@ if [[ "${DO_RC}" -eq 1 ]]; then
     RC_MARKER="ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\""
   fi
 
-  if [[ ! -f "${RC_FILE}" ]] || ! grep -q "${RC_MARKER}" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null; then
+  if [[ ! -f "${RC_FILE}" ]] || ! grep -q "${RC_MARKER}" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null || ! grep -q 'key="C-A-Tab"' "${RC_FILE}" 2>/dev/null; then
     cat > "${RC_FILE}" <<EOF
 <?xml version="1.0"?>
 <labwc_config>
@@ -229,6 +246,9 @@ ${WINDOW_RULE_BLOCK}
     <keybind key="A-F11"><action name="None" /></keybind>
     <keybind key="W-Tab"><action name="None" /></keybind>
     <keybind key="W-space"><action name="None" /></keybind>
+    <!-- Atalho seguro do host para alternar telas da VM se desconectar monitor externo -->
+    <keybind key="C-A-Tab"><action name="NextWindow" /></keybind>
+    <keybind key="C-A-S-Tab"><action name="PreviousWindow" /></keybind>
     <!-- Libera teclas de volume e brilho para passar direto ao macOS -->
     <keybind key="XF86AudioRaiseVolume"><action name="None" /></keybind>
     <keybind key="XF86AudioLowerVolume"><action name="None" /></keybind>
@@ -249,11 +269,8 @@ if [[ -n "${SYNC_VM}" ]] && command -v reims-ctl >/dev/null 2>&1; then
   VM_TOML="${VMS_DIR}/${SYNC_VM}/vm.toml"
   if [[ -f "${VM_TOML}" ]]; then
     if ! reims-ctl list 2>/dev/null | grep -iE "(^|[[:space:]])${SYNC_VM}([[:space:]]|$)" | grep -qiE "running|active"; then
-      ARGS=(set "${SYNC_VM}" --displays "${DISP_COUNT}" --resolution "${RES_CSV}" --borderless true)
-      if [[ -n "${PRIMARY_HZ}" && "${PRIMARY_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-        ARGS+=(--refresh-rate "${PRIMARY_HZ}")
-      fi
-      echo "==> Sincronizando ${DISP_COUNT} tela(s) (${RES_CSV}) na VM '${SYNC_VM}'..."
+      ARGS=(set "${SYNC_VM}" --displays "${DISP_COUNT}" --resolution "${RES_CSV}" --borderless true --refresh-rate "${SYNC_HZ}")
+      echo "==> Sincronizando ${DISP_COUNT} tela(s) (${RES_CSV}, Hz=${SYNC_HZ}) na VM '${SYNC_VM}'..."
       reims-ctl "${ARGS[@]}" >/dev/null 2>&1 || true
     fi
   fi
@@ -332,22 +349,25 @@ for m in plan.get("active", []):
     scale = m["scale"]
     px, py = m["x"], m["y"]
 
+    live_res_set = {rs for rs, _, _ in lv["modes"]}
+    eff_res = res if (not live_res_set or res in live_res_set) else (lv["cur_res"] or res)
     chosen_mode = None
     if target_hz is not None:
-        cands = [(abs(hz - target_hz), hs, hz) for rs, hz, hs in lv["modes"] if rs == res]
+        cands = [(abs(hz - target_hz), hs, hz) for rs, hz, hs in lv["modes"] if rs == eff_res]
         if cands:
             cands.sort(key=lambda t: t[0])
             if cands[0][0] <= 2.5:
-                chosen_mode = f"{res}@{cands[0][1]}Hz"
-                if lv["cur_res"] != res or lv["cur_hz"] is None or abs(lv["cur_hz"] - cands[0][2]) > 0.5:
+                if lv["cur_res"] != eff_res or lv["cur_hz"] is None or abs(lv["cur_hz"] - cands[0][2]) > 0.5:
+                    chosen_mode = f"{eff_res}@{cands[0][1]}Hz"
                     needs_apply = True
-    elif lv["cur_res"] != res and any(rs == res for rs, _, _ in lv["modes"]):
-        chosen_mode = res
+    elif lv["cur_res"] != eff_res and eff_res in live_res_set:
+        chosen_mode = eff_res
         needs_apply = True
 
+    scale_diff = abs(lv["scale"] - scale) > 0.02
     if not lv["enabled"]:
         needs_apply = True
-    if abs(lv["scale"] - scale) > 0.02:
+    if scale_diff:
         needs_apply = True
     if lv["x"] != px or lv["y"] != py:
         needs_apply = True
@@ -355,7 +375,9 @@ for m in plan.get("active", []):
     args += ["--output", name, "--on"]
     if chosen_mode:
         args += ["--mode", chosen_mode]
-    args += ["--scale", f"{scale:g}", "--pos", f"{px},{py}"]
+    if scale_diff or not lv["enabled"]:
+        args += ["--scale", f"{scale:g}"]
+    args += ["--pos", f"{px},{py}"]
 
 if args and (not ensure or needs_apply):
     print(" ".join(args))
@@ -364,8 +386,10 @@ PY
         if [[ -n "${CMD_LINE}" ]]; then
           echo "==> wlr-randr ${CMD_LINE}"
           # shellcheck disable=SC2086
-          if wlr-randr ${CMD_LINE} >/dev/null 2>&1; then
+          if WLR_ERR="$(wlr-randr ${CMD_LINE} 2>&1)"; then
             break
+          else
+            echo "[AVISO] wlr-randr falhou: ${WLR_ERR}" >&2
           fi
         else
           break
