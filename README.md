@@ -276,6 +276,8 @@ Como o `reims-vgpu` ainda não faz *passthrough* nativo de bateria ACPI (`BAT0`)
 │   ├── enable-wifi-nm.sh         # Migra Wi-Fi do ifupdown para NetworkManager + Polkit
 │   ├── fix-audio-touchpad.sh     # Correcao rapida de audio SOF + tap-to-click
 │   ├── install-grub-theme.sh     # Tema GRUB ReimsBox (Python stdlib, sem Pillow)
+│   ├── install-refind-theme.sh   # Boot Picker horizontal UEFI (rEFInd: ReimsBox + Windows + Ubuntu + Linux)
+│   ├── generate-refind-assets.py # Gerador de icones/fundo PNG do rEFInd (stdlib pura)
 │   ├── install-plymouth-theme.sh # Splash Plymouth ReimsBox
 │   ├── create-sequoia.sh         # Atalho CLI para criar VMs sequoia/tahoe
 │   └── connect-wifi.sh           # Atalho CLI para Wi-Fi via nmcli
