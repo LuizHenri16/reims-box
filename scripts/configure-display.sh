@@ -142,9 +142,26 @@ EOF
   fi
 fi
 
-if [[ "${DO_HZ}" -eq 1 && -n "${WAYLAND_DISPLAY:-}" && -n "${CONN_NAME}" ]] && command -v wlr-randr >/dev/null 2>&1; then
+if [[ "${DO_HZ}" -eq 1 ]] && command -v wlr-randr >/dev/null 2>&1; then
   if [[ -n "${SAVED_HZ}" && "${SAVED_HZ}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-    EXACT_MODE="$(wlr-randr 2>/dev/null | python3 - "${CONN_NAME}" "${DISP_W}x${DISP_H}" "${SAVED_HZ}" <<'PY'
+    # Auto-detecta socket Wayland caso WAYLAND_DISPLAY ainda nao esteja exportado
+    if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+      UID_NUM="$(id -u)"
+      if [[ -d "/run/user/${UID_NUM}" ]]; then
+        for sock in "/run/user/${UID_NUM}"/wayland-*; do
+          [[ -e "${sock}" && "${sock}" != *.lock ]] || continue
+          export WAYLAND_DISPLAY="$(basename "${sock}")"
+          break
+        done
+      fi
+    fi
+
+    # Aguarda o labwc expor o conector no wlr-randr (ate ~5s) antes de desistir
+    if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+      for _attempt in $(seq 1 10); do
+        WLR_OUT="$(wlr-randr 2>/dev/null || true)"
+        if [[ -n "${WLR_OUT}" ]]; then
+          EXACT_INFO="$(printf '%s\n' "${WLR_OUT}" | python3 - "${CONN_NAME}" "${DISP_W}x${DISP_H}" "${SAVED_HZ}" <<'PY'
 import re, sys
 conn, res, target_s = sys.argv[1], sys.argv[2], sys.argv[3]
 target = float(target_s)
@@ -154,24 +171,29 @@ for line in sys.stdin:
     if line and not line[0].isspace():
         cur = line.split()[0].strip()
         continue
-    if cur != conn:
+    if conn and cur != conn:
         continue
     m = re.search(r"(\d+x\d+)\s*px,\s*([0-9]+(?:\.[0-9]+)?)\s*Hz", line)
     if m and m.group(1) == res:
         hz = float(m.group(2))
         diff = abs(hz - target)
         if best is None or diff < best[0]:
-            best = (diff, f"{res}@{m.group(2)}Hz")
+            best = (diff, f"{cur}|{res}@{m.group(2)}Hz")
 if best and best[0] <= 2.5:
     print(best[1])
 PY
 )"
-    if [[ -n "${EXACT_MODE}" ]]; then
-      echo "==> Aplicando modo exato no monitor (${CONN_NAME}): ${EXACT_MODE}"
-      wlr-randr --output "${CONN_NAME}" --mode "${EXACT_MODE}" || true
-    else
-      wlr-randr --output "${CONN_NAME}" --mode "${DISP_W}x${DISP_H}@${SAVED_HZ}Hz" >/dev/null 2>&1 || \
-        wlr-randr --output "${CONN_NAME}" --mode "${DISP_W}x${DISP_H}" >/dev/null 2>&1 || true
+          if [[ -n "${EXACT_INFO}" ]]; then
+            OUT_CONN="${EXACT_INFO%%|*}"
+            EXACT_MODE="${EXACT_INFO##*|}"
+            echo "==> Aplicando modo exato no monitor (${OUT_CONN}): ${EXACT_MODE}"
+            if wlr-randr --output "${OUT_CONN}" --mode "${EXACT_MODE}" >/dev/null 2>&1; then
+              break
+            fi
+          fi
+        fi
+        sleep 0.5
+      done
     fi
   fi
 fi
