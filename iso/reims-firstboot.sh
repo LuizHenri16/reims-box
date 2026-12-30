@@ -197,7 +197,16 @@ chmod 0440 "${SUDOERS_TMP}"
 
 OVERALL_OK=1
 
-# 2. Instalacao principal (kernel 7.3+, GPU, audio, labwc, reims-ctl, painel)
+# 2. Se houver pacote offline reims-vgpu copiado pela ISO Live, extrai antes do install.sh
+if [[ -d /var/lib/reimsbox/offline && ! -x "/home/${TARGET_USER}/reims-ctl/bin/reims-ctl" ]]; then
+  OFF_TAR="$(find /var/lib/reimsbox/offline -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.tgz' -o -name '*.tar.zst' \) | head -n1 || true)"
+  if [[ -n "${OFF_TAR}" ]]; then
+    run_stage_ui "00b-offline-reims" "Instalando pacote offline reims-vgpu" 0 \
+      su - "${TARGET_USER}" -c "mkdir -p ~/reims-ctl && tar -xf '${OFF_TAR}' -C ~/reims-ctl --strip-components=1 || tar -xf '${OFF_TAR}' -C ~/reims-ctl" || true
+  fi
+fi
+
+# 3. Instalacao principal (kernel 7.3+, GPU, audio, Sway, reims-ctl, painel)
 run_stage_ui "01-install" "Sistema base, kernel 7.3+, GPU e reims-ctl" 1 \
   su - "${TARGET_USER}" -c "cd '${PROJECT_DIR}' && ./install.sh" || OVERALL_OK=0
 

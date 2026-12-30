@@ -2163,9 +2163,103 @@ loadGpuIcds();
 loadDisplay();
 loadSetupState();
 loadVmWireless();
+let _autoMacTriggered = false;
+let _autoMacInfo = null;
+
+async function loadAutoMacosOnboarding() {
+  const card = document.getElementById('autoMacosCard');
+  if (!card) return;
+  try {
+    const r = await fetch('/api/onboarding/macos');
+    if (r.status === 401 || !r.ok) return;
+    const d = await r.json();
+    _autoMacInfo = d;
+    if (!d.present || d.status === 'dismissed') {
+      card.style.display = 'none';
+      return;
+    }
+    card.style.display = 'block';
+    const osLabel = d.macos === 'tahoe' ? 'macOS Tahoe (26)' : 'macOS Sequoia (15)';
+    document.getElementById('autoMacTitle').textContent = `Auto-macOS: ${osLabel}`;
+    document.getElementById('autoMacSub').textContent =
+      `VM '${d.vm_name}' · ${d.cpus} CPUs · ${d.ram_gb} GB RAM · ${d.disk_gb} GB disco`;
+    const badge = document.getElementById('autoMacBadge');
+    const pill = document.getElementById('autoMacPill');
+    const startBtn = document.getElementById('autoMacStartBtn');
+    const launchBtn = document.getElementById('autoMacLaunchBtn');
+    const ejectBtn = document.getElementById('autoMacEjectBtn');
+    const chk = document.getElementById('autoMacChecklist');
+
+    if (d.vm_exists) {
+      badge.textContent = d.status === 'launched' ? 'No Recovery' : 'Pronta p/ instalar';
+      pill.className = 'status-pill ok';
+      startBtn.style.display = 'none';
+      launchBtn.style.display = 'inline-flex';
+      ejectBtn.style.display = 'inline-flex';
+      chk.style.display = 'block';
+    } else if (d.status === 'creating') {
+      badge.textContent = 'Baixando / Criando...';
+      pill.className = 'status-pill warn';
+      startBtn.style.display = 'none';
+      launchBtn.style.display = 'none';
+      ejectBtn.style.display = 'none';
+      chk.style.display = 'none';
+    } else {
+      badge.textContent = d.reims_available ? 'Pendente' : 'Aguardando reims-ctl';
+      pill.className = 'status-pill warn';
+      startBtn.style.display = d.reims_available ? 'inline-flex' : 'none';
+      launchBtn.style.display = 'none';
+      ejectBtn.style.display = 'none';
+      chk.style.display = 'none';
+      if (d.auto_create && d.reims_available && !_autoMacTriggered) {
+        _autoMacTriggered = true;
+        await startAutoMacos(true);
+      }
+    }
+  } catch (e) { /* ignore */ }
+}
+
+async function startAutoMacos(auto = false) {
+  const r = await fetch('/api/onboarding/macos/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const d = await r.json();
+  if (!r.ok) {
+    if (!auto) toast(d.error || 'Falha ao iniciar criação da VM', 'err');
+    return;
+  }
+  toast(d.message || 'Criando VM macOS automaticamente...', 'ok', 5500);
+  if (!auto) switchTab('logs');
+  loadAutoMacosOnboarding();
+  refresh();
+}
+
+async function launchAutoMacos() {
+  const r = await fetch('/api/onboarding/macos/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao iniciar VM', 'err');
+  toast(d.message || 'Abrindo macOS Recovery!');
+  loadAutoMacosOnboarding();
+}
+
+async function ejectAutoMacos() {
+  if (!_autoMacInfo || !_autoMacInfo.vm_name) return;
+  const r = await fetch('/api/action', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'eject', vm: _autoMacInfo.vm_name }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao ejetar instalador', 'err');
+  toast('Instalador ejetado! Reinicie a VM se necessário.');
+}
+
+async function dismissAutoMacos() {
+  await fetch('/api/onboarding/macos/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  document.getElementById('autoMacosCard').style.display = 'none';
+}
+
 loadVmForwards();
 loadSecurityStatus();
 loadBackups();
+loadAutoMacosOnboarding();
 checkUpdate(false);
 loadReimsEngine(false);
 startTimer();

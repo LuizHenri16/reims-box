@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Instalador ReimsBox</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="shell" role="application" aria-label="Instalador visual do ReimsBox">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
+            <path d="M10.5 3h3v7.5H21v3h-7.5V21h-3v-7.5H3v-3h7.5V3z"/>
+          </svg>
+        </div>
+        <div>
+          <h1>ReimsBox</h1>
+          <p class="sub">Instalador Visual Debian 13 + macOS</p>
+        </div>
+      </div>
+
+      <div class="a11y-bar" role="group" aria-label="Acessibilidade">
+        <button class="pill-btn" onclick="setFontScale(1)" aria-label="Texto normal">A</button>
+        <button class="pill-btn" onclick="setFontScale(1.18)" aria-label="Texto grande">A+</button>
+        <button class="pill-btn" onclick="setFontScale(1.32)" aria-label="Texto muito grande">A++</button>
+        <button class="pill-btn" id="contrastBtn" onclick="toggleContrast()" aria-pressed="false">Alto contraste</button>
+      </div>
+    </header>
+
+    <nav class="stepper" aria-label="Etapas da instalação">
+      <button class="step-pill active" data-step="1" onclick="goStep(1)"><span>1</span> Rede</button>
+      <button class="step-pill" data-step="2" onclick="goStep(2)"><span>2</span> Disco</button>
+      <button class="step-pill" data-step="3" onclick="goStep(3)"><span>3</span> Conta</button>
+      <button class="step-pill" data-step="4" onclick="goStep(4)"><span>4</span> macOS</button>
+      <button class="step-pill" data-step="5" onclick="goStep(5)"><span>5</span> Instalar</button>
+    </nav>
+
+    <main class="card" aria-live="polite">
+      <!-- ETAPA 1: BOAS-VINDAS & REDE -->
+      <section class="pane active" id="step-1">
+        <h2>Bem-vindo ao ReimsBox</h2>
+        <p class="lead">Vamos preparar seu PC ou notebook em poucos passos com segurança para dual-boot, escolha visual de disco e preparação automática do macOS.</p>
+
+        <div class="badge-grid" id="hwBadges"></div>
+
+        <div class="well">
+          <div class="row-between">
+            <div>
+              <strong>Conexão de Internet</strong>
+              <div class="muted" id="netStatusTxt">Verificando rede...</div>
+            </div>
+            <button class="btn" onclick="loadWifi()">Buscar Wi-Fi</button>
+          </div>
+          <div id="wifiBox" style="display:none;margin-top:12px">
+            <label class="lbl" for="wifiSel">Rede Wi-Fi</label>
+            <select id="wifiSel"></select>
+            <div class="row" style="margin-top:8px">
+              <input id="wifiPass" type="password" placeholder="Senha da rede (vazio se aberta)" style="flex:1">
+              <button class="btn primary" onclick="connectWifi()">Conectar</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="note" id="dryRunNote" style="display:none">
+          Modo de demonstração / simulação ativo — nenhuma alteração real será feita no disco.
+        </div>
+      </section>
+
+      <!-- ETAPA 2: DISCO & PARTIÇÃO -->
+      <section class="pane" id="step-2">
+        <div class="row-between">
+          <div>
+            <h2>Onde deseja instalar?</h2>
+            <p class="lead">Escolha espaço vazio (dual-boot seguro), um disco vazio/inteiro ou particionamento manual.</p>
+          </div>
+          <button class="btn" onclick="loadDisks()">Reescanear</button>
+        </div>
+
+        <fieldset class="mode-grid" aria-label="Modo de particionamento">
+          <button type="button" class="mode-card selected" data-mode="free_space" onclick="selectMode('free_space')">
+            <span class="tag mint">Seguro · Dual-Boot</span>
+            <strong>Usar espaço vazio</strong>
+            <p>Cria uma partição apenas no espaço não alocado (&ge; 30 GB), sem apagar o Windows.</p>
+          </button>
+          <button type="button" class="mode-card" data-mode="whole_disk" onclick="selectMode('whole_disk')">
+            <span class="tag amber">Disco dedicado</span>
+            <strong>Disco vazio / inteiro</strong>
+            <p>Ideal para SSD vazio ou dedicado. Discos com dados exigem confirmação digitada.</p>
+          </button>
+          <button type="button" class="mode-card" data-mode="manual" onclick="selectMode('manual')">
+            <span class="tag">Avançado</span>
+            <strong>Particionamento manual</strong>
+            <p>Escolha <code>/</code> e <code>/boot/efi</code> manualmente ou abra o GParted.</p>
+          </button>
+        </fieldset>
+
+        <div class="legend" aria-hidden="true">
+          <span><i class="sw windows"></i> Windows / NTFS</span>
+          <span><i class="sw linux"></i> Linux</span>
+          <span><i class="sw efi"></i> EFI</span>
+          <span><i class="sw free"></i> Espaço livre</span>
+          <span><i class="sw other"></i> Outros</span>
+        </div>
+
+        <div id="diskList" class="disk-list"></div>
+
+        <div id="manualBox" class="well" style="display:none;margin-top:12px">
+          <div class="row-between" style="margin-bottom:10px">
+            <strong>Mapeamento Manual</strong>
+            <button class="btn" id="gpartedBtn" onclick="openGparted()">Abrir GParted</button>
+          </div>
+          <div class="grid-2">
+            <div>
+              <label class="lbl" for="manRoot">Partição raiz (/)</label>
+              <select id="manRoot"></select>
+              <label class="check"><input type="checkbox" id="manFmtRoot" checked> Formatar em ext4</label>
+            </div>
+            <div>
+              <label class="lbl" for="manEfi">Partição EFI (/boot/efi)</label>
+              <select id="manEfi"></select>
+              <label class="check"><input type="checkbox" id="manFmtEfi"> Formatar EFI (NÃO marque se tiver Windows!)</label>
+            </div>
+          </div>
+        </div>
+
+        <div id="wipeConfirmBox" class="well danger-well" style="display:none;margin-top:12px">
+          <strong>Confirmação obrigatória: este disco contém dados</strong>
+          <label class="check" style="margin-top:8px">
+            <input type="checkbox" id="wipeChk"> Entendo que todas as partições deste disco serão apagadas
+          </label>
+          <label class="lbl" for="wipeNameInp" style="margin-top:8px">Digite o nome do disco (<span id="wipeDiskExpected">-</span>):</label>
+          <input id="wipeNameInp" type="text" placeholder="ex.: nvme0n1">
+        </div>
+      </section>
+
+      <!-- ETAPA 3: CONTA & TECLADO -->
+      <section class="pane" id="step-3">
+        <h2>Conta &amp; Teclado</h2>
+        <p class="lead">Estes dados serão usados para entrar no host e no painel ReimsBox.</p>
+        <div class="grid-2">
+          <div>
+            <label class="lbl" for="accFullname">Nome completo</label>
+            <input id="accFullname" type="text" value="ReimsBox">
+          </div>
+          <div>
+            <label class="lbl" for="accUser">Usuário</label>
+            <input id="accUser" type="text" value="reims" autocomplete="off">
+          </div>
+          <div>
+            <label class="lbl" for="accPass">Senha (mín. 4 chars)</label>
+            <input id="accPass" type="password" placeholder="Defina sua senha">
+          </div>
+          <div>
+            <label class="lbl" for="accPass2">Confirmar senha</label>
+            <input id="accPass2" type="password" placeholder="Repita a senha">
+          </div>
+          <div>
+            <label class="lbl" for="accHost">Nome do computador (hostname)</label>
+            <input id="accHost" type="text" value="reimsbox">
+          </div>
+          <div>
+            <label class="lbl" for="accKeymap">Layout do teclado</label>
+            <select id="accKeymap">
+              <option value="br">Português (Brasil · ABNT2)</option>
+              <option value="us">Inglês (US)</option>
+              <option value="pt">Português (Portugal)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- ETAPA 4: ESCOLHER MACOS (AUTO-SETUP) -->
+      <section class="pane" id="step-4">
+        <h2>Qual macOS preparar automaticamente?</h2>
+        <p class="lead">Assim que o primeiro boot concluir, o ReimsBox já pode baixar e criar sua VM sozinho — parecido com o fluxo do Reims-Go.</p>
+
+        <div class="mode-grid" id="osGrid">
+          <button type="button" class="mode-card" data-os="sequoia" onclick="selectMacos('sequoia')">
+            <span class="tag mint">Mais leve</span>
+            <strong>macOS Sequoia (15)</strong>
+            <p>Excelente fluidez em Intel Iris Xe, AMD iGPU e GPUs dedicadas.</p>
+          </button>
+          <button type="button" class="mode-card" data-os="tahoe" onclick="selectMacos('tahoe')">
+            <span class="tag amber">Mais novo</span>
+            <strong>macOS Tahoe (26)</strong>
+            <p>Liquid Glass completo. Recomendado para RTX / Radeon dedicada.</p>
+          </button>
+          <button type="button" class="mode-card" data-os="later" onclick="selectMacos('later')">
+            <span class="tag">Opcional</span>
+            <strong>Escolher depois</strong>
+            <p>Instala apenas o ReimsBox e você cria a VM quando quiser pelo painel.</p>
+          </button>
+        </div>
+
+        <div id="macSpecBox" class="well" style="margin-top:12px">
+          <p class="muted" id="macRecReason" style="margin-bottom:12px">Analisando hardware...</p>
+          <div class="grid-2">
+            <div>
+              <label class="lbl" for="vmName">Nome da VM</label>
+              <input id="vmName" type="text" value="mac">
+            </div>
+            <div>
+              <label class="lbl" for="vmCpus">CPUs: <strong id="vmCpusVal">4</strong></label>
+              <input id="vmCpus" type="range" min="2" max="16" value="4" oninput="document.getElementById('vmCpusVal').textContent=this.value">
+            </div>
+            <div>
+              <label class="lbl" for="vmRam">RAM (GB): <strong id="vmRamVal">8</strong></label>
+              <input id="vmRam" type="range" min="4" max="32" value="8" oninput="document.getElementById('vmRamVal').textContent=this.value">
+            </div>
+            <div>
+              <label class="lbl" for="vmDisk">Disco virtual (GB): <strong id="vmDiskVal">64</strong></label>
+              <input id="vmDisk" type="range" min="40" max="250" step="4" value="64" oninput="document.getElementById('vmDiskVal').textContent=this.value">
+            </div>
+          </div>
+          <label class="check" style="margin-top:10px">
+            <input type="checkbox" id="macAutoChk" checked> Baixar e criar a VM automaticamente no primeiro boot (com checklist guiado no Recovery)
+          </label>
+        </div>
+
+        <div class="note" style="margin-top:12px">
+          Transparência: a Apple exige a etapa final dentro do macOS Recovery (Utilitário de Disco &rarr; APFS &rarr; Reinstalar macOS). O ReimsBox automatiza todo o resto e abre um guia passo a passo na tela.
+        </div>
+      </section>
+
+      <!-- ETAPA 5: CONFIRMAR & INSTALAR -->
+      <section class="pane" id="step-5">
+        <h2>Resumo &amp; Instalação</h2>
+        <p class="lead">Confira exatamente o que será feito antes de gravar no disco.</p>
+
+        <div id="planBox" class="well"></div>
+
+        <div id="progBox" class="well" style="display:none;margin-top:14px">
+          <div class="row-between">
+            <strong id="progStage">Preparando...</strong>
+            <strong id="progPct">0%</strong>
+          </div>
+          <div class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progBar">
+            <div class="bar-fill" id="progFill"></div>
+          </div>
+          <pre id="progLog" class="log"></pre>
+          <div class="row" style="margin-top:12px">
+            <button class="btn primary" id="rebootBtn" style="display:none" onclick="doReboot()">Reiniciar agora</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="errBox" class="err-box" role="alert" style="display:none"></div>
+    </main>
+
+    <footer class="footer">
+      <button class="btn" id="prevBtn" onclick="goStep(curStep - 1)">Voltar</button>
+      <div class="row">
+        <button class="btn primary" id="nextBtn" onclick="nextStep()">Continuar</button>
+        <button class="btn primary" id="installBtn" style="display:none" onclick="startInstall()">Instalar agora</button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

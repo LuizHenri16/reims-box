@@ -1,6 +1,19 @@
 # Como gerar a ISO do ReimsBox (Debian 13)
 
-Este diretorio remasteriza a **ISO oficial do Debian 13 (netinst)** injetando:
+## Opção 1 (Nova): ISO Live Visual (Tahoe Liquid Glass + Dual-Boot + Auto-macOS)
+
+Gera uma ISO Live bootável em **Sway + WebKitGTK kiosk** com o mesmo tema visual do ReimsBox, acessibilidade (`A / A+ / A++`, Alto Contraste), barra visual de partições, 3 modos (**Espaço vazio / Dual-Boot seguro**, **Disco vazio / inteiro**, **Manual + GParted**), escolha prévia do macOS (**Sequoia 15 / Tahoe 26**) e pacote opcional **offline** do `reims-vgpu`:
+
+```bash
+sudo apt-get update && sudo apt-get install -y debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools
+sudo ./iso/build-live-iso.sh --out iso/reimsbox-live-debian13-amd64.iso
+# Opcional (offline):
+sudo ./iso/build-live-iso.sh --reims-tarball ~/reims-ctl-linux-x86_64.tar.gz
+```
+
+## Opção 2 (Legado): Debian 13 netinst com preseed
+
+Este diretorio tambem mantem o remaster da **ISO oficial do Debian 13 (netinst)** injetando:
 - **`preseed.cfg`** — instalacao minima automatica (sem GNOME/KDE, com SSH e firmware `non-free-firmware`).
 - **`reims-book/`** — todos os scripts e o painel web (`app.py`).
 - **`reims-firstboot.service`** — roda o `install.sh` automaticamente no primeiro boot (assim que houver rede).

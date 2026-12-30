@@ -28,6 +28,9 @@ jobs:
             scripts/panel-kiosk.py \
             scripts/generate-refind-assets.py \
             iso/reims-installer-assets.py \
+            iso/live-installer/disk_planner.py \
+            iso/live-installer/installer_exec.py \
+            iso/live-installer/server.py \
             tests/test_panel.py
 
       - name: Run Python unit tests
