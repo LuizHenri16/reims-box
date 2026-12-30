@@ -362,7 +362,11 @@ async function loadPlanPreview() {
   }
   showErr('');
   instBtn.disabled = false;
-  const warnHtml = (d.warnings || []).map(w => `<div class="err-box" style="margin:8px 0">${esc(w)}</div>`).join('');
+  const warnHtml = (d.warnings || []).map(w => {
+    const isDanger = /^(ATEN[ÇC][ÃA]O|PERIGO)\s*:/i.test(String(w || '').trim());
+    const cls = isDanger ? 'err-box' : 'warn-box';
+    return `<div class="${cls}" style="margin:8px 0">${esc(w)}</div>`;
+  }).join('');
   box.innerHTML = `<strong>Ações que serão executadas:</strong><ul>${(d.actions || []).map(a => `<li style="margin:6px 0">${esc(a)}</li>`).join('')}</ul>${warnHtml}`;
 }
 
