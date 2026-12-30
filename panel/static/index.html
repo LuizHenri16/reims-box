@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#141517">
+  <meta name="theme-color" content="#1c1c1e">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="ReimsBox">
@@ -17,12 +17,15 @@
   <div class="app">
     <aside class="rail" aria-label="Navegação">
       <div class="rail-head">
-        <div class="logo" title="ReimsBox">
-          <svg viewBox="0 0 24 24" fill="currentColor" width="26" height="26">
-            <path d="M10.5 3h3v7.5H21v3h-7.5V21h-3v-7.5H3v-3h7.5V3z" rx="2"/>
-          </svg>
+        <div class="mac-lights" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="rail-brand-row">
+          <div class="logo" title="ReimsBox">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
+              <path d="M10.5 3h3v7.5H21v3h-7.5V21h-3v-7.5H3v-3h7.5V3z" rx="2"/>
+            </svg>
+          </div>
+          <span class="rail-brand">ReimsBox</span>
         </div>
-        <span class="rail-brand">ReimsBox</span>
       </div>
 
       <nav class="nav-list">
@@ -169,15 +172,15 @@
                 <svg class="gauge-svg" viewBox="0 0 160 120">
                   <defs>
                     <linearGradient id="arcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                      <stop offset="0%" stop-color="#86efac"/>
-                      <stop offset="55%" stop-color="#f0a94c"/>
-                      <stop offset="100%" stop-color="#f0837b"/>
+                      <stop offset="0%" stop-color="#30d158"/>
+                      <stop offset="55%" stop-color="#ff9f0a"/>
+                      <stop offset="100%" stop-color="#ff453a"/>
                     </linearGradient>
                   </defs>
                   <path d="M 22 98 A 58 58 0 1 1 138 98" fill="none" stroke="url(#arcGrad)" stroke-width="10" stroke-linecap="round" opacity=".2"/>
                   <path id="cpuArc" d="M 22 98 A 58 58 0 1 1 138 98" fill="none" stroke="url(#arcGrad)" stroke-width="10" stroke-linecap="round" stroke-dasharray="235" stroke-dashoffset="235"/>
                   <g id="cpuNeedle" transform="rotate(-112 80 86)">
-                    <line x1="80" y1="86" x2="80" y2="38" stroke="#e9f59d" stroke-width="3" stroke-linecap="round"/>
+                    <line x1="80" y1="86" x2="80" y2="38" stroke="#64d2ff" stroke-width="3" stroke-linecap="round"/>
                   </g>
                   <circle cx="80" cy="86" r="5" fill="#f3f4f6"/>
                 </svg>
@@ -233,9 +236,9 @@
                 <line x1="0" y1="17" x2="320" y2="17" stroke="rgba(255,255,255,.06)" stroke-dasharray="3 4"/>
                 <line x1="0" y1="34" x2="320" y2="34" stroke="rgba(255,255,255,.08)" stroke-dasharray="3 4"/>
                 <line x1="0" y1="51" x2="320" y2="51" stroke="rgba(255,255,255,.06)" stroke-dasharray="3 4"/>
-                <polyline id="sparkRam" fill="none" stroke="#f0a94c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points=""/>
-                <polyline id="sparkCpu" fill="none" stroke="#86efac" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points=""/>
-                <polyline id="sparkTemp" fill="none" stroke="#f0837b" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 3" points=""/>
+                <polyline id="sparkRam" fill="none" stroke="#ff9f0a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points=""/>
+                <polyline id="sparkCpu" fill="none" stroke="#30d158" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points=""/>
+                <polyline id="sparkTemp" fill="none" stroke="#ff453a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 3" points=""/>
               </svg>
             </div>
 
