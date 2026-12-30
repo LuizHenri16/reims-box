@@ -19,13 +19,15 @@ if echo "${VENDOR}" | grep -qi 'samsung'; then
   sudo -n modprobe samsung_galaxybook 2>/dev/null || sudo modprobe samsung_galaxybook 2>/dev/null || true
 fi
 
-# Em desktops sem bateria e sem platform_profile, pula regras udev/servico de notebook
+# Em desktops sem bateria, sem platform_profile e sem backlight, pula regras udev/servico de notebook
 HAS_BAT=0
 HAS_PROF=0
+HAS_BL=0
 ls /sys/class/power_supply/BAT* >/dev/null 2>&1 && HAS_BAT=1
 [[ -e /sys/firmware/acpi/platform_profile ]] && HAS_PROF=1
-if [[ "${HAS_BAT}" -eq 0 && "${HAS_PROF}" -eq 0 ]]; then
-  echo " -> Nenhuma bateria nem platform_profile expostos (desktop). Pulando regras udev de notebook."
+ls /sys/class/backlight/*/brightness >/dev/null 2>&1 && HAS_BL=1
+if [[ "${HAS_BAT}" -eq 0 && "${HAS_PROF}" -eq 0 && "${HAS_BL}" -eq 0 ]]; then
+  echo " -> Nenhuma bateria, platform_profile nem backlight expostos (desktop). Pulando regras udev de notebook."
   exit 0
 fi
 
@@ -39,12 +41,13 @@ if ! sudo -n true >/dev/null 2>&1; then
   fi
 fi
 sudo tee /etc/udev/rules.d/99-reimsbox-power.rules >/dev/null <<'EOF'
-# Permite ao grupo video ajustar limite de carga da bateria e perfil termico ACPI
+# Permite ao grupo video ajustar limite de carga da bateria, perfil termico ACPI e brilho da tela
 ACTION=="add|change", SUBSYSTEM=="power_supply", KERNEL=="BAT*", TEST=="charge_control_end_threshold", RUN+="/bin/chgrp video /sys%p/charge_control_end_threshold", RUN+="/bin/chmod g+w /sys%p/charge_control_end_threshold"
+ACTION=="add|change", SUBSYSTEM=="backlight", TEST=="brightness", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"
 EOF
 
 # Ajusta permissao imediata no boot atual
-for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile; do
+for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile /sys/class/backlight/*/brightness; do
   if [[ -e "${f}" ]]; then
     sudo chgrp video "${f}" 2>/dev/null || true
     sudo chmod g+w "${f}" 2>/dev/null || true
@@ -54,12 +57,12 @@ done
 
 sudo tee /etc/systemd/system/reimsbox-power-perms.service >/dev/null <<'EOF'
 [Unit]
-Description=ReimsBox writable permissions for ACPI platform_profile and battery threshold
+Description=ReimsBox writable permissions for ACPI platform_profile, battery threshold and backlight
 After=multi-user.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile; do [ -e "$f" ] && chgrp video "$f" && chmod g+w "$f"; done; exit 0'
+ExecStart=/bin/sh -c 'for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile /sys/class/backlight/*/brightness; do [ -e "$f" ] && chgrp video "$f" && chmod g+w "$f"; done; exit 0'
 RemainAfterExit=yes
 
 [Install]
