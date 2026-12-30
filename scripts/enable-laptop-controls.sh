@@ -47,22 +47,22 @@ ACTION=="add|change", SUBSYSTEM=="backlight", TEST=="brightness", RUN+="/bin/chg
 EOF
 
 # Ajusta permissao imediata no boot atual
-for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile /sys/class/backlight/*/brightness; do
+for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile /sys/class/backlight/*/brightness /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
   if [[ -e "${f}" ]]; then
     sudo chgrp video "${f}" 2>/dev/null || true
     sudo chmod g+w "${f}" 2>/dev/null || true
-    echo " -> Liberado para grupo 'video': ${f}"
+    [[ "${f}" == */cpu0/* || "${f}" != */cpu*/* ]] && echo " -> Liberado para grupo 'video': ${f}"
   fi
 done
 
 sudo tee /etc/systemd/system/reimsbox-power-perms.service >/dev/null <<'EOF'
 [Unit]
-Description=ReimsBox writable permissions for ACPI platform_profile, battery threshold and backlight
+Description=ReimsBox writable permissions for ACPI platform_profile, battery threshold, backlight and CPU EPP
 After=multi-user.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile /sys/class/backlight/*/brightness; do [ -e "$f" ] && chgrp video "$f" && chmod g+w "$f"; done; exit 0'
+ExecStart=/bin/sh -c 'for f in /sys/class/power_supply/BAT*/charge_control_end_threshold /sys/firmware/acpi/platform_profile /sys/class/backlight/*/brightness /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do [ -e "$f" ] && chgrp video "$f" && chmod g+w "$f"; done; exit 0'
 RemainAfterExit=yes
 
 [Install]

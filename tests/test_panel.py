@@ -555,6 +555,22 @@ class TestBrightnessScript(unittest.TestCase):
             with patch.object(app, "BACKLIGHT_DIR", bl_root / "missing"):
                 self.assertFalse(app.get_brightness_info()["present"])
 
+    def test_sync_cpu_epp_for_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cpu_root = Path(td)
+            cpufreq = cpu_root / "cpu0" / "cpufreq"
+            cpufreq.mkdir(parents=True)
+            (cpufreq / "energy_performance_available_preferences").write_text(
+                "default performance balance_performance balance_power power\n", encoding="utf-8"
+            )
+            epp = cpufreq / "energy_performance_preference"
+            epp.write_text("balance_performance\n", encoding="utf-8")
+            with patch.object(app, "CPU_POLICY_DIR", cpu_root):
+                self.assertEqual(app.sync_cpu_epp_for_profile("quiet"), "balance_power")
+                self.assertEqual(epp.read_text(encoding="utf-8").strip(), "balance_power")
+                self.assertEqual(app.sync_cpu_epp_for_profile("performance"), "performance")
+                self.assertEqual(epp.read_text(encoding="utf-8").strip(), "performance")
+
 
 if __name__ == "__main__":
     unittest.main()

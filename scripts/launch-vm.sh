@@ -11,8 +11,20 @@ if [[ -f "${SCRIPT_DIR}/lib-session.sh" ]]; then
   reims_setup_session_env
   reims_setup_gpu_cache_env
 fi
-export PIPEWIRE_LATENCY="${PIPEWIRE_LATENCY:-256/48000}"
-export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-20}"
+ON_BATTERY=0
+for bst in /sys/class/power_supply/BAT*/status; do
+  if [[ -r "${bst}" ]] && [[ "$(cat "${bst}" 2>/dev/null || true)" == "Discharging" ]]; then
+    ON_BATTERY=1
+    break
+  fi
+done
+if [[ "${ON_BATTERY}" -eq 1 ]]; then
+  export PIPEWIRE_LATENCY="${PIPEWIRE_LATENCY:-512/48000}"
+  export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-40}"
+else
+  export PIPEWIRE_LATENCY="${PIPEWIRE_LATENCY:-256/48000}"
+  export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-20}"
+fi
 VM_NAME="${1:-mac}"
 VK_ICD_FILE="${HOME}/.config/reims-book/vulkan-icd"
 
