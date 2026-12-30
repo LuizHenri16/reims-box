@@ -533,6 +533,28 @@ class TestBrightnessScript(unittest.TestCase):
             self.assertEqual(r_set.stdout.strip(), "5")
             self.assertEqual((raw / "brightness").read_text(encoding="utf-8").strip(), "50")
 
+    def test_panel_brightness_api_helpers(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bl_root = Path(td)
+            raw = bl_root / "intel_backlight"
+            raw.mkdir()
+            (raw / "type").write_text("raw\n", encoding="utf-8")
+            (raw / "max_brightness").write_text("1000\n", encoding="utf-8")
+            (raw / "brightness").write_text("400\n", encoding="utf-8")
+            with patch.object(app, "BACKLIGHT_DIR", bl_root):
+                info = app.get_brightness_info()
+                self.assertTrue(info["present"])
+                self.assertEqual(info["device"], "intel_backlight")
+                self.assertEqual(info["pct"], 40)
+                ok, code, out = app.set_brightness_pct(2)
+                self.assertTrue(ok)
+                self.assertEqual(code, 200)
+                self.assertEqual(out, "5")
+                self.assertEqual((raw / "brightness").read_text(encoding="utf-8").strip(), "50")
+
+            with patch.object(app, "BACKLIGHT_DIR", bl_root / "missing"):
+                self.assertFalse(app.get_brightness_info()["present"])
+
 
 if __name__ == "__main__":
     unittest.main()
