@@ -296,7 +296,7 @@ def build_apps_catalog(host_hdr: str, bat_present: bool) -> list[dict[str, Any]]
             "platform": "macOS 13+",
             "badge": "LAN / NAT",
             "available_for_host": True,
-            "desc": f"Expõe o Deskflow Server da VM (porta 24800) através do NAT do QEMU usando túnel reverso SSH automático. No cliente, conecte em {mdns_name}:24800.",
+            "desc": f"Opcional (túnel reverso SSH para expor a porta 24800). Dica: mais simples ainda é ativar 'Deskflow' em Sistema → Acesso Rápido na Rede (Port-Forward), sem túnel SSH.",
             "install_cmd": f"curl -fsSL http://{host_hdr}/api/apps/deskflow/install.sh | bash",
             "download_url": "/api/apps/deskflow/install.sh",
         },
@@ -1439,6 +1439,133 @@ def apply_display_cfg(
     if applied_live:
         return True, f"Aplicado ao vivo: {summary}."
     return True, f"Salvo ({summary}). Será aplicado ao abrir o painel ou a VM."
+
+
+FORWARD_PRESETS: dict[str, dict[str, Any]] = {
+    "deskflow": {
+        "id": "deskflow",
+        "label": "Deskflow (mouse/teclado)",
+        "desc": "Compartilhe mouse e teclado entre PCs/Macs sem túnel SSH.",
+        "specs": ["tcp:0.0.0.0:24800-:24800"],
+        "addr_tpl": "{ip}:24800",
+    },
+    "localsend": {
+        "id": "localsend",
+        "label": "LocalSend (arquivos)",
+        "desc": "Envio rápido de arquivos na rede local (alternativa ao AirDrop).",
+        "specs": ["tcp:0.0.0.0:53317-:53317", "udp:0.0.0.0:53317-:53317"],
+        "addr_tpl": "{ip}:53317",
+    },
+    "smb": {
+        "id": "smb",
+        "label": "SMB (pastas compartilhadas)",
+        "desc": "Acesso a arquivos do macOS na rede (porta sem root 1445 → 445).",
+        "specs": ["tcp:0.0.0.0:1445-:445"],
+        "addr_tpl": "smb://{ip}:1445",
+    },
+}
+
+
+def _get_host_lan_ip() -> str:
+    out = run_quick(["hostname", "-I"], timeout=3)
+    for tok in out.split():
+        if re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", tok) and not tok.startswith("127."):
+            return tok
+    return "IP_DO_HOST"
+
+
+def _format_forward_spec(entry: dict[str, Any]) -> str | None:
+    try:
+        hp = int(entry["host_port"])
+        gp = int(entry["guest_port"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (1 <= hp <= 65535 and 1 <= gp <= 65535):
+        return None
+    proto = str(entry.get("protocol") or "tcp").strip().lower()
+    if proto not in ("tcp", "udp"):
+        proto = "tcp"
+    bind_raw = str(entry.get("bind") or "loopback").strip().lower()
+    bind = "0.0.0.0" if bind_raw in ("all", "0.0.0.0") else "127.0.0.1"
+    ga = str(entry.get("guest_addr") or "").strip()
+    return f"{proto}:{bind}:{hp}-{ga}:{gp}"
+
+
+def _read_vm_forward_specs(vm: str) -> list[str]:
+    cfg_path = VMS_DIR / vm / "vm.toml"
+    if not cfg_path.is_file():
+        return []
+    raw_cfg = cfg_path.read_text(encoding="utf-8", errors="replace")
+    specs: list[str] = []
+    if tomllib is not None:
+        try:
+            parsed = tomllib.loads(raw_cfg)
+            net = parsed.get("network") if isinstance(parsed.get("network"), dict) else {}
+            fwds = net.get("forwards")
+            if isinstance(fwds, list):
+                for item in fwds:
+                    if isinstance(item, dict):
+                        s = _format_forward_spec(item)
+                        if s and s not in specs:
+                            specs.append(s)
+                    elif isinstance(item, str) and item.strip():
+                        if item.strip() not in specs:
+                            specs.append(item.strip())
+        except Exception:
+            pass
+    else:
+        for block in re.findall(r"\[\[network\.forwards\]\](.*?)(?=\n\[|\Z)", raw_cfg, flags=re.DOTALL):
+            d: dict[str, str] = {}
+            for line in block.splitlines():
+                m = re.match(r'\s*([a-z_]+)\s*=\s*"?([^"\s#]+)"?', line)
+                if m:
+                    d[m.group(1)] = m.group(2)
+            s = _format_forward_spec(d)
+            if s and s not in specs:
+                specs.append(s)
+    return specs
+
+
+def compute_updated_forwards(current_specs: list[str], preset_id: str, enabled: bool) -> list[str]:
+    preset = FORWARD_PRESETS.get(preset_id)
+    if not preset:
+        return list(current_specs)
+    target_specs = list(preset["specs"])
+    result = [s for s in current_specs if s not in target_specs]
+    if enabled:
+        for ts in target_specs:
+            if ts not in result:
+                result.append(ts)
+    return result
+
+
+def get_vm_forwards_info(vm: str) -> dict[str, Any]:
+    host_ip = _get_host_lan_ip()
+    cur_specs = _read_vm_forward_specs(vm)
+    cur_set = set(cur_specs)
+    known_all: set[str] = set()
+    presets_out: list[dict[str, Any]] = []
+    for p in FORWARD_PRESETS.values():
+        p_specs = list(p["specs"])
+        known_all.update(p_specs)
+        presets_out.append(
+            {
+                "id": p["id"],
+                "label": p["label"],
+                "desc": p["desc"],
+                "specs": p_specs,
+                "enabled": all(s in cur_set for s in p_specs),
+                "connect_addr": p["addr_tpl"].format(ip=host_ip),
+            }
+        )
+    custom = [s for s in cur_specs if s not in known_all]
+    return {
+        "vm": vm,
+        "host_ip": host_ip,
+        "presets": presets_out,
+        "custom_forwards": custom,
+        "raw_forwards": cur_specs,
+    }
 
 
 def parse_bt_sharing_status(raw: str) -> tuple[bool | None, str]:
@@ -2919,6 +3046,15 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json(get_vm_wireless_info(vm))
             return
 
+        if path == "/api/vm/forwards":
+            qs = parse_qs(parsed.query)
+            vm = str(qs.get("vm", ["mac"])[0]).strip()
+            if not vm or not all(c.isalnum() or c in "-_" for c in vm):
+                self.send_json({"error": "VM inválida"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(get_vm_forwards_info(vm))
+            return
+
         if path == "/api/brightness":
             self.send_json(get_brightness_info())
             return
@@ -3390,6 +3526,53 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                 self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
                 return
             self.send_json({"ok": True, "message": msg})
+            return
+
+        if path == "/api/vm/forwards":
+            vm = str(body.get("vm", "")).strip()
+            preset_id = str(body.get("preset", "")).strip().lower()
+            if not vm or not all(c.isalnum() or c in "-_" for c in vm):
+                self.send_json({"error": "VM inválida"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if preset_id not in FORWARD_PRESETS:
+                self.send_json({"error": "Preset desconhecido"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            reims_bin = shutil.which("reims-ctl", path=ENV["PATH"])
+            if not reims_bin:
+                self.send_json({"error": "reims-ctl não encontrado"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            vm_list = run_quick([reims_bin, "list"])
+            for info_vm in list_vms_structured(vm_list):
+                if info_vm["name"] == vm and info_vm["running"]:
+                    self.send_json(
+                        {"error": "Desligue a VM antes de alterar port-forwards."},
+                        status=HTTPStatus.CONFLICT,
+                    )
+                    return
+            enabled = bool(body.get("enabled", False))
+            next_specs = compute_updated_forwards(_read_vm_forward_specs(vm), preset_id, enabled)
+            cmd = [reims_bin, "set", vm]
+            if next_specs:
+                for spec in next_specs:
+                    cmd += ["--forward", spec]
+            else:
+                cmd += ["--forward", "none"]
+            res = subprocess.run(cmd, env=ENV, capture_output=True, text=True, timeout=12, check=False)
+            if res.returncode != 0:
+                self.send_json(
+                    {"error": (res.stderr or res.stdout).strip() or "Falha ao atualizar --forward"},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
+            fwd_info = get_vm_forwards_info(vm)
+            label = FORWARD_PRESETS[preset_id]["label"]
+            addr = FORWARD_PRESETS[preset_id]["addr_tpl"].format(ip=fwd_info["host_ip"])
+            msg = (
+                f"{label} ativado! Conecte em {addr} após iniciar '{vm}'."
+                if enabled
+                else f"{label} desativado em '{vm}'."
+            )
+            self.send_json({"ok": True, "message": msg, "forwards": fwd_info})
             return
 
         if path == "/api/vm/wireless":

@@ -608,6 +608,38 @@ class TestBrightnessScript(unittest.TestCase):
         self.assertIs(installed2, True)
         self.assertEqual(airdrop2, "ready.")
 
+    def test_port_forwards_presets_and_preserve_custom(self) -> None:
+        self.assertEqual(
+            app._format_forward_spec({"protocol": "tcp", "bind": "all", "host_port": 24800, "guest_port": 24800}),
+            "tcp:0.0.0.0:24800-:24800",
+        )
+        cur = ["tcp:127.0.0.1:2222-:22"]
+        with_df = app.compute_updated_forwards(cur, "deskflow", True)
+        self.assertEqual(with_df, ["tcp:127.0.0.1:2222-:22", "tcp:0.0.0.0:24800-:24800"])
+
+        with_ls = app.compute_updated_forwards(with_df, "localsend", True)
+        self.assertIn("tcp:0.0.0.0:53317-:53317", with_ls)
+        self.assertIn("udp:0.0.0.0:53317-:53317", with_ls)
+
+        no_df = app.compute_updated_forwards(with_ls, "deskflow", False)
+        self.assertNotIn("tcp:0.0.0.0:24800-:24800", no_df)
+        self.assertIn("tcp:127.0.0.1:2222-:22", no_df)
+        self.assertIn("tcp:0.0.0.0:53317-:53317", no_df)
+
+        with tempfile.TemporaryDirectory() as td:
+            vms_dir = Path(td)
+            mac_dir = vms_dir / "mac"
+            mac_dir.mkdir(parents=True)
+            (mac_dir / "vm.toml").write_text(
+                '[[network.forwards]]\nprotocol = "tcp"\nbind = "all"\nhost_port = 24800\nguest_port = 24800\n',
+                encoding="utf-8",
+            )
+            with patch.object(app, "VMS_DIR", vms_dir), patch.object(app, "_get_host_lan_ip", return_value="192.168.1.50"):
+                info = app.get_vm_forwards_info("mac")
+            df = next(p for p in info["presets"] if p["id"] == "deskflow")
+            self.assertTrue(df["enabled"])
+            self.assertEqual(df["connect_addr"], "192.168.1.50:24800")
+
 
 if __name__ == "__main__":
     unittest.main()

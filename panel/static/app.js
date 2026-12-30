@@ -813,6 +813,63 @@ async function installBtSharing() {
   refresh();
 }
 
+async function loadVmForwards() {
+  const sel = document.getElementById('fwdVmSelect');
+  const list = document.getElementById('fwdPresetsList');
+  const st = document.getElementById('fwdStatusTxt');
+  if (!sel || !list) return;
+  if (!sel.options.length && Array.isArray(lastVms) && lastVms.length) {
+    sel.innerHTML = lastVms.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('');
+  }
+  const vm = sel.value || (lastVms[0] && lastVms[0].name) || 'mac';
+  if (!vm) return;
+  try {
+    const r = await fetch('/api/vm/forwards?vm=' + encodeURIComponent(vm));
+    if (!r.ok) return;
+    const d = await r.json();
+    if (st) st.textContent = `Host LAN: ${d.host_ip || '-'} · VM '${vm}'`;
+    const presets = Array.isArray(d.presets) ? d.presets : [];
+    list.innerHTML = presets.map(p => {
+      const addr = String(p.connect_addr || '');
+      const copyBtn = p.enabled
+        ? `<div class="btn-row" style="margin-top:6px;align-items:center"><code style="font-size:.76rem">${esc(addr)}</code><button class="btn sm" style="min-height:24px;padding:0 9px;font-size:.72rem" onclick="copyText(${JSON.stringify(addr).replace(/"/g, '&quot;')}, 'Endereço copiado!')">Copiar</button></div>`
+        : '';
+      return `
+        <div class="snap-item" style="align-items:center;gap:12px;padding:10px 12px">
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:620;font-size:.84rem;color:var(--text)">${esc(p.label)}</div>
+            <div style="font-size:.74rem;color:var(--muted);margin-top:1px">${esc(p.desc)}</div>
+            ${copyBtn}
+          </div>
+          <div class="toggle-wrap ${p.enabled ? 'on' : ''}" onclick="toggleVmForward('${esc(p.id)}', ${p.enabled ? 'false' : 'true'})">
+            <span class="switch"></span>
+          </div>
+        </div>`;
+    }).join('') + ((d.custom_forwards && d.custom_forwards.length)
+      ? `<div style="font-size:.73rem;color:var(--muted);padding:4px 2px">Regras extras preservadas: <code>${esc(d.custom_forwards.join(', '))}</code></div>`
+      : '');
+  } catch (e) {
+    if (st) st.textContent = 'Não foi possível ler port-forwards.';
+  }
+}
+
+async function toggleVmForward(preset, enabled) {
+  const sel = document.getElementById('fwdVmSelect');
+  const vm = (sel && sel.value) || 'mac';
+  const r = await fetch('/api/vm/forwards', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ vm, preset, enabled })
+  });
+  const d = await r.json();
+  if (!r.ok) {
+    toast(d.error || 'Erro ao atualizar port-forward', 'err', 5500);
+    return;
+  }
+  toast(d.message || 'Port-forward atualizado!', 'ok', 5500);
+  loadVmForwards();
+}
+
 async function loadGpuIcds() {
   const r = await fetch('/api/gpu-icd');
   if (r.status === 401) return;
@@ -1462,6 +1519,10 @@ async function refresh() {
     if (wlSel && !wlSel.options.length && lastVms.length) {
       wlSel.innerHTML = lastVms.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('');
     }
+    const fwdSel = document.getElementById('fwdVmSelect');
+    if (fwdSel && !fwdSel.options.length && lastVms.length) {
+      fwdSel.innerHTML = lastVms.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('');
+    }
     const pinOn = Boolean(d.pin_enabled);
     document.getElementById('pinStatusTxt').textContent = pinOn ? 'PIN ativado (protegido)' : 'Sem PIN configurado';
     document.getElementById('removePinBtn').style.display = pinOn ? 'inline-flex' : 'none';
@@ -1692,6 +1753,7 @@ loadGpuIcds();
 loadDisplay();
 loadSetupState();
 loadVmWireless();
+loadVmForwards();
 checkUpdate(false);
 loadReimsEngine(false);
 startTimer();
