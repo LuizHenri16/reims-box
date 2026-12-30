@@ -614,6 +614,29 @@ class TestBrightnessScript(unittest.TestCase):
         self.assertIs(installed2, True)
         self.assertEqual(airdrop2, "ready.")
 
+    def test_get_vm_wireless_info_top_level_toml_and_wifi_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            vms_dir = Path(td)
+            mac_dir = vms_dir / "mac"
+            mac_dir.mkdir(parents=True)
+            # Formato real do reims-ctl: `wireless = true` na raiz, antes de [network]
+            (mac_dir / "vm.toml").write_text('name = "mac"\nwireless = true\n\n[network]\nenabled = true\n', encoding="utf-8")
+            with patch.object(app, "VMS_DIR", vms_dir), patch("shutil.which", return_value=None):
+                info = app.get_vm_wireless_info("mac")
+            self.assertTrue(info["enabled"])
+
+        def fake_nmcli(_nmcli: str, args: list[str], timeout: int = 12) -> tuple[int, str, str]:
+            if args[-1] == "dev":
+                return 0, "lo:loopback:connected\nwlo1:wifi:unavailable\n", ""
+            return 0, "", ""
+
+        with patch("shutil.which", return_value="/usr/bin/nmcli"), patch.object(app, "_run_nmcli", side_effect=fake_nmcli):
+            winfo = app.get_wifi_info(rescan=False)
+        self.assertTrue(winfo["available"])
+        self.assertEqual(winfo["networks"], [])
+        self.assertIn("indisponível", winfo.get("error", ""))
+        self.assertIn("enable-wifi-nm.sh", winfo.get("error", ""))
+
     def test_port_forwards_presets_and_preserve_custom(self) -> None:
         self.assertEqual(
             app._format_forward_spec({"protocol": "tcp", "bind": "all", "host_port": 24800, "guest_port": 24800}),

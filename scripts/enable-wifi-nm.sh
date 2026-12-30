@@ -73,19 +73,38 @@ fi
 SAVED_SSID=""
 SAVED_PSK=""
 
-echo "==> [3/4] Verificando ${IFACES}..."
-if [[ -f "${IFACES}" ]] && grep -qE '^\s*(allow-hotplug|auto|iface)\s+wl' "${IFACES}"; then
-  SAVED_SSID="$(awk '/^\s*wpa-ssid\s+/ { $1=""; sub(/^\s+/, ""); print; exit }' "${IFACES}" | tr -d '\r"' || true)"
-  SAVED_PSK="$(awk '/^\s*wpa-psk\s+/ { $1=""; sub(/^\s+/, ""); print; exit }' "${IFACES}" | tr -d '\r"' || true)"
-
-  BAK="/etc/network/interfaces.reimsbox.bak"
-  if [[ ! -f "${BAK}" ]]; then
-    sudo cp "${IFACES}" "${BAK}"
-    echo " -> Backup salvo em ${BAK}"
+echo "==> [3/4] Verificando ${IFACES} e ${IFACES}.d/*..."
+migrate_iface_file() {
+  local fpath="$1"
+  if ! sudo test -f "${fpath}"; then
+    return 0
+  fi
+  if ! sudo grep -qE '^\s*(allow-hotplug|auto|iface)\s+wl' "${fpath}" 2>/dev/null; then
+    return 0
   fi
 
-  TMP_FILE="$(mktemp)"
-  awk '
+  local f_ssid f_psk f_mode bak tmp_file
+  f_ssid="$(sudo awk '/^\s*wpa-ssid\s+/ { $1=""; sub(/^\s+/, ""); print; exit }' "${fpath}" | tr -d '\r"' || true)"
+  f_psk="$(sudo awk '/^\s*wpa-psk\s+/ { $1=""; sub(/^\s+/, ""); print; exit }' "${fpath}" | tr -d '\r"' || true)"
+  if [[ -z "${SAVED_SSID}" && -n "${f_ssid}" ]]; then
+    SAVED_SSID="${f_ssid}"
+    SAVED_PSK="${f_psk}"
+  fi
+
+  bak="${fpath}.reimsbox.bak"
+  if ! sudo test -f "${bak}"; then
+    sudo cp -p "${fpath}" "${bak}"
+    echo " -> Backup salvo em ${bak}"
+  fi
+
+  f_mode="$(sudo stat -c '%a' "${fpath}" 2>/dev/null || echo '600')"
+  # Se havia senha wpa-psk comentada, nunca deixa world-readable
+  if [[ -n "${f_psk}" ]]; then
+    f_mode="600"
+  fi
+
+  tmp_file="$(mktemp)"
+  sudo awk '
     /^\s*(allow-hotplug|auto|iface)\s+wl/ {
       in_wl = 1
       print "# [ReimsBox NM] " $0
@@ -101,12 +120,22 @@ if [[ -f "${IFACES}" ]] && grep -qE '^\s*(allow-hotplug|auto|iface)\s+wl' "${IFA
       next
     }
     { print $0 }
-  ' "${IFACES}" > "${TMP_FILE}"
-  sudo install -m 0644 "${TMP_FILE}" "${IFACES}"
-  rm -f "${TMP_FILE}"
-  echo " -> Bloco(s) Wi-Fi comentados em ${IFACES}."
-else
-  echo " -> Nenhuma interface Wi-Fi encontrada em ${IFACES}."
+  ' "${fpath}" > "${tmp_file}"
+  sudo install -m "${f_mode}" "${tmp_file}" "${fpath}"
+  rm -f "${tmp_file}"
+  MIGRATED_ANY=1
+  echo " -> Bloco(s) Wi-Fi comentados em ${fpath} (modo ${f_mode})."
+}
+
+MIGRATED_ANY=0
+migrate_iface_file "${IFACES}"
+if sudo test -d "${IFACES}.d"; then
+  while IFS= read -r subf; do
+    [[ -n "${subf}" ]] && migrate_iface_file "${subf}"
+  done < <(sudo find "${IFACES}.d" -maxdepth 1 -type f ! -name '*.bak' 2>/dev/null | sort)
+fi
+if [[ "${MIGRATED_ANY}" -eq 0 ]]; then
+  echo " -> Nenhuma interface Wi-Fi ativa encontrada em ${IFACES} ou ${IFACES}.d/."
 fi
 
 echo "==> [4/4] Encerrando wpa_supplicant antigo (ifupdown) e reiniciando NetworkManager..."
@@ -121,8 +150,9 @@ for pidfile in /run/wpa_supplicant.*.pid; do
     sudo rm -f "${pidfile}"
   fi
 done
-sudo pkill -f 'wpa_supplicant.*-i wl' 2>/dev/null || true
+sudo pkill -f '[w]pa_supplicant.*-i wl' 2>/dev/null || true
 sleep 1
+sudo rfkill unblock wifi 2>/dev/null || true
 sudo systemctl restart wpa_supplicant || true
 sudo systemctl enable --now NetworkManager
 sudo systemctl restart NetworkManager
