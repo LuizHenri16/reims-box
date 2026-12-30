@@ -44,6 +44,9 @@ if ! command -v reims-ctl >/dev/null 2>&1; then
 fi
 
 if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]; then
+  if declare -F reims_maybe_prefer_wayland_sdl >/dev/null 2>&1; then
+    reims_maybe_prefer_wayland_sdl
+  fi
   echo "==> Sessao grafica detectada. Iniciando VM '${VM_NAME}'..."
   exec reims-ctl start "${VM_NAME}"
 fi

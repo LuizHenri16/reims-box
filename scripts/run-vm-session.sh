@@ -7,6 +7,11 @@ set -euo pipefail
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${SCRIPT_DIR}/lib-session.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/lib-session.sh"
+  reims_maybe_prefer_wayland_sdl
+fi
 if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
   bash "${SCRIPT_DIR}/configure-display.sh" --apply-hz || true
 fi

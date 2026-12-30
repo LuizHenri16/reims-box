@@ -80,6 +80,29 @@ reims_setup_gpu_cache_env() {
   export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP="${__GL_SHADER_DISK_CACHE_SKIP_CLEANUP:-1}"
 }
 
+reims_maybe_prefer_wayland_sdl() {
+  # SDL 3.4.22 cai para XWayland quando o compositor nao anuncia fifo-v1 (ex.: Sway 1.10),
+  # bloqueando gestos Wayland zwp_pointer_gestures_v1. Forca Wayland nativo em GPU unica
+  # (respeitando override explicito do usuario e deixando multi-GPU NVIDIA ao winsys.rs).
+  if [[ -n "${SDL_VIDEO_DRIVER:-}" || -z "${WAYLAND_DISPLAY:-}" ]]; then
+    return 0
+  fi
+  local n_cards=0
+  local c
+  for c in /sys/class/drm/card[0-9]*; do
+    if [[ -d "${c}" && "${c}" != *-* ]]; then
+      n_cards=$((n_cards + 1))
+    fi
+  done
+  if [[ "${n_cards}" -ge 2 ]]; then
+    if (declare -F reims_has_nvidia >/dev/null 2>&1 && reims_has_nvidia) || [[ -d /proc/driver/nvidia ]]; then
+      return 0
+    fi
+  fi
+  export SDL_VIDEO_DRIVER="wayland"
+  return 0
+}
+
 reims_prepare_display_rc() {
   local script_dir="$1"
   if [[ -x "${script_dir}/configure-display.sh" ]]; then
