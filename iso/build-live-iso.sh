@@ -67,7 +67,7 @@ chroot "${CHROOT_DIR}" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pip
     sway xwayland python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
     network-manager parted gparted dosfstools e2fsprogs squashfs-tools os-prober \
     grub-efi-amd64-bin grub-pc-bin grub2-common efibootmgr pciutils usbutils \
-    fonts-dejavu-core firmware-linux-free
+    udev util-linux fonts-dejavu-core firmware-linux-free
   apt-get clean
   rm -rf /var/lib/apt/lists/*
   echo "reimsbox-live" > /etc/hostname

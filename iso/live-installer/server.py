@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -153,10 +154,10 @@ def _list_wifi() -> list[dict[str, Any]]:
     seen: set[str] = set()
     nets: list[dict[str, Any]] = []
     for line in out.splitlines():
-        parts = line.split(":")
+        parts = re.split(r"(?<!\\):", line)
         if len(parts) < 4:
             continue
-        ssid = parts[1].strip()
+        ssid = parts[1].replace("\\:", ":").strip()
         if not ssid or ssid in seen:
             continue
         seen.add(ssid)
@@ -191,11 +192,17 @@ class InstallerHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _read_json(self) -> dict[str, Any] | None:
-        length = int(self.headers.get("Content-Length", "0"))
+        raw_len = self.headers.get("Content-Length", "0")
+        try:
+            length = int(raw_len)
+        except ValueError:
+            return None
+        if length < 0 or length > 65536:
+            return None
         try:
             data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
             return data if isinstance(data, dict) else None
-        except ValueError:
+        except (ValueError, UnicodeDecodeError):
             return None
 
     def do_GET(self) -> None:  # noqa: N802
@@ -307,7 +314,11 @@ class InstallerHandler(BaseHTTPRequestHandler):
 
         if path == "/api/open-gparted":
             if shutil.which("gparted"):
-                subprocess.Popen(["gparted"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    subprocess.Popen(["gparted"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError as exc:
+                    self._send_json({"error": f"Falha ao abrir GParted: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                    return
                 self._send_json({"ok": True, "message": "GParted aberto. Após aplicar as mudanças, clique em 'Reescanear'."})
                 return
             self._send_json({"error": "GParted não encontrado nesta sessão."}, HTTPStatus.BAD_REQUEST)

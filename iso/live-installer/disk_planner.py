@@ -372,6 +372,7 @@ def build_install_plan(
         plan_disk.update(
             {
                 "disk_path": disk["path"],
+                "create_gpt": bool(disk.get("is_empty")),
                 "root_part": root_part,
                 "root_start_bytes": gap_root_start,
                 "root_end_bytes": end_b,
@@ -426,21 +427,30 @@ def build_install_plan(
         efi_part = str(spec.get("efi_part") or "").strip() or None
         format_root = bool(spec.get("format_root", True))
         format_efi = bool(spec.get("format_efi", False))
-        if not root_part or not root_part.startswith("/dev/"):
+        if not root_part or not re.match(r"^/dev/[A-Za-z0-9/_-]+$", root_part):
             raise ValueError("Selecione uma partição raiz (/) válida.")
         if is_uefi and not efi_part:
             raise ValueError("Em modo UEFI, selecione a partição EFI (/boot/efi).")
+        if efi_part and not re.match(r"^/dev/[A-Za-z0-9/_-]+$", efi_part):
+            raise ValueError("Selecione uma partição EFI (/boot/efi) válida.")
         if efi_part and efi_part == root_part:
             raise ValueError("A partição raiz (/) e a EFI (/boot/efi) devem ser diferentes.")
         root_size_gb = 0.0
+        protected_mounts = {"/", "/run/live/medium", "/cdrom", "/lib/live/mount/medium"}
         for d in disks:
             for p in d.get("partitions", []):
+                mp = str(p.get("mountpoint") or "").strip()
                 if p["path"] == root_part:
+                    if format_root and mp in protected_mounts:
+                        raise ValueError(f"A partição {root_part} está montada em {mp} e não pode ser formatada.")
                     root_size_gb = float(p["size_gb"])
                     if p["size_bytes"] < MIN_ROOT_BYTES:
                         raise ValueError(f"A partição {root_part} ({p['size_gb']} GB) é menor que 30 GB.")
-                if efi_part and p["path"] == efi_part and format_efi and d.get("has_windows"):
-                    warnings.append(f"PERIGO: formatar {efi_part} pode apagar o gerenciador de boot do Windows!")
+                if efi_part and p["path"] == efi_part:
+                    if format_efi and mp in protected_mounts:
+                        raise ValueError(f"A partição EFI {efi_part} está montada em {mp} e não pode ser formatada.")
+                    if format_efi and d.get("has_windows"):
+                        warnings.append(f"PERIGO: formatar {efi_part} pode apagar o gerenciador de boot do Windows!")
         actions.append(f"{'Formatar em ext4 e usar' if format_root else 'Usar sem formatar'} {root_part} como /")
         if efi_part:
             actions.append(f"{'Formatar em FAT32 e montar' if format_efi else 'Reutilizar SEM formatar'} {efi_part} em /boot/efi")

@@ -31,7 +31,8 @@ jobs:
             iso/live-installer/disk_planner.py \
             iso/live-installer/installer_exec.py \
             iso/live-installer/server.py \
-            tests/test_panel.py
+            tests/test_panel.py \
+            tests/test_live_installer.py
 
       - name: Run Python unit tests
         run: |

@@ -217,8 +217,12 @@ def execute_install_plan(
         else:
             _run(["parted", "-s", dpath, "mkpart", "ReimsBox", "ext4", "1MiB", "100%"], emit, dry_run)
         _run(["partprobe", dpath], emit, dry_run)
+        if dry_run or shutil.which("udevadm"):
+            _run(["udevadm", "settle"], emit, dry_run)
     elif mode == "free_space":
         dpath = disk_plan["disk_path"]
+        if disk_plan.get("create_gpt"):
+            _run(["parted", "-s", dpath, "mklabel", "gpt"], emit, dry_run)
         if disk_plan.get("create_efi"):
             s_mb = max(1, disk_plan["efi_start_bytes"] // (1024 * 1024))
             e_mb = disk_plan["efi_end_bytes"] // (1024 * 1024)
@@ -228,6 +232,8 @@ def execute_install_plan(
         re_mb = disk_plan["root_end_bytes"] // (1024 * 1024)
         _run(["parted", "-s", dpath, "mkpart", "ReimsBox", "ext4", f"{rs_mb}MiB", f"{re_mb}MiB"], emit, dry_run)
         _run(["partprobe", dpath], emit, dry_run)
+        if dry_run or shutil.which("udevadm"):
+            _run(["udevadm", "settle"], emit, dry_run)
 
     # Stage 2: Formatting
     progress_cb("Formatando partições", 25, "Preparando sistemas de arquivos...")
@@ -263,10 +269,15 @@ def execute_install_plan(
         efi_uuid = _read_uuid(efi_part, dry_run) if (efi_part and is_uefi) else None
         _write_fstab(target_mount, root_uuid, efi_uuid, dry_run)
 
+        bind_efivars = False
         for mp in ("dev", "dev/pts", "proc", "sys", "run"):
             src = f"/{mp}"
             dst = str(target_mount / mp)
             _run(["mount", "--bind", src, dst], emit, dry_run)
+        efivars_src = Path("/sys/firmware/efi/efivars")
+        if is_uefi and (dry_run or efivars_src.is_dir()):
+            bind_efivars = True
+            _run(["mount", "--bind", str(efivars_src), str(target_mount / "sys/firmware/efi/efivars")], emit, dry_run)
 
         # Stage 5: User, keyboard, GRUB & os-prober
         progress_cb("Instalando bootloader (GRUB + os-prober)", 82, "Configurando inicialização...")
@@ -279,10 +290,12 @@ def execute_install_plan(
         if dry_run:
             time.sleep(0.2)
     finally:
+        if "bind_efivars" in locals() and bind_efivars:
+            _run(["umount", "-lf", str(target_mount / "sys/firmware/efi/efivars")], emit, dry_run)
         for mp in ("run", "sys", "proc", "dev/pts", "dev"):
             _run(["umount", "-lf", str(target_mount / mp)], emit, dry_run) if (dry_run or (target_mount / mp).exists()) else None
         if efi_part and is_uefi:
-            _run(["umount", "-lf", str(target_mount / "boot" / "efi")], emit, dry_run)
+            _run(["umount", "-lf", str(target_mount / "boot/efi")], emit, dry_run)
         _run(["umount", "-lf", str(target_mount)], emit, dry_run)
 
     progress_cb("Concluído", 100, "Instalação finalizada! Você já pode reiniciar.")
