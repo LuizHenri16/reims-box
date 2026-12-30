@@ -571,6 +571,29 @@ class TestBrightnessScript(unittest.TestCase):
                 self.assertEqual(app.sync_cpu_epp_for_profile("performance"), "performance")
                 self.assertEqual(epp.read_text(encoding="utf-8").strip(), "performance")
 
+    def test_get_battery_info_wattage(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ps = Path(td)
+            bat = ps / "BAT1"
+            bat.mkdir()
+            (bat / "capacity").write_text("67\n", encoding="utf-8")
+            (bat / "status").write_text("Discharging\n", encoding="utf-8")
+            (bat / "charge_full").write_text("3000000\n", encoding="utf-8")
+            (bat / "charge_full_design").write_text("3780000\n", encoding="utf-8")
+            (bat / "voltage_now").write_text("11603000\n", encoding="utf-8")
+            (bat / "current_now").write_text("1059000\n", encoding="utf-8")
+            with patch.object(app, "POWER_SUPPLY_DIR", ps):
+                info = app.get_battery_info()
+            self.assertTrue(info["present"])
+            self.assertEqual(info["pct"], 67)
+            self.assertEqual(info["health_pct"], 79)
+            self.assertEqual(info["power_watts"], 12.3)
+
+            # Prefere power_now quando presente
+            (bat / "power_now").write_text("8750000\n", encoding="utf-8")
+            with patch.object(app, "POWER_SUPPLY_DIR", ps):
+                self.assertEqual(app.get_battery_info()["power_watts"], 8.8)
+
 
 if __name__ == "__main__":
     unittest.main()
