@@ -28,7 +28,7 @@
   <rect x="404" y="34" width="164" height="108" rx="14" fill="#1e1f22" stroke="#86efac" stroke-opacity="0.32"/>
   <rect x="420" y="50" width="66" height="20" rx="10" fill="#86efac" fill-opacity="0.18"/>
   <text x="453" y="64" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="700" fill="#86efac">VM ATIVA</text>
-  <text x="420" y="92" font-family="system-ui,sans-serif" font-size="15" font-weight="700" fill="#f3f4f6">labwc -S + macOS</text>
+  <text x="420" y="92" font-family="system-ui,sans-serif" font-size="15" font-weight="700" fill="#f3f4f6">Sway + macOS</text>
   <text x="420" y="114" font-family="system-ui,sans-serif" font-size="11" fill="#8b95a7">KVM · Vulkan · SOF</text>
   <text x="420" y="128" font-family="system-ui,sans-serif" font-size="11" fill="#8b95a7">Sequoia ou Tahoe</text>
 

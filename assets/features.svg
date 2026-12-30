@@ -35,7 +35,7 @@
   <text x="88" y="202" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#e9f59d">TELA &amp; HERTZ</text>
   <text x="40" y="232" font-family="system-ui,sans-serif" font-size="15.5" font-weight="700" fill="#f3f4f6">Monitor dinâmico</text>
   <text x="40" y="254" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Resolução real (conector DRM ativo)</text>
-  <text x="40" y="271" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Seletor de Hz via EDID + wlr-randr</text>
+  <text x="40" y="271" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">Seletor de Hz via EDID + swaymsg</text>
   <text x="40" y="288" font-family="system-ui,sans-serif" font-size="11.5" fill="#8b95a7">REIMS_VGPU_WINDOW_REFRESH_RATE</text>
 
   <!-- Card 5: Web Panel & Kiosk -->
