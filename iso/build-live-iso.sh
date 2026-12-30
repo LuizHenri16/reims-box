@@ -67,9 +67,12 @@ chroot "${CHROOT_DIR}" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pip
     sway xwayland python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
     network-manager parted gparted dosfstools e2fsprogs squashfs-tools os-prober \
     grub-efi-amd64-bin grub-pc-bin grub2-common efibootmgr pciutils usbutils \
-    udev util-linux fonts-dejavu-core firmware-linux-free
+    udev util-linux fonts-dejavu-core seatd dbus \
+    mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 \
+    firmware-linux-free firmware-linux-nonfree firmware-amd-graphics firmware-misc-nonfree
   apt-get clean
   rm -rf /var/lib/apt/lists/*
+  systemctl enable seatd NetworkManager >/dev/null 2>&1 || true
   echo "reimsbox-live" > /etc/hostname
   id -u live >/dev/null 2>&1 || useradd -m -s /bin/bash live
   echo "live:live" | chpasswd
@@ -112,7 +115,7 @@ for mp in run sys proc dev/pts dev; do
   umount -lf "${CHROOT_DIR}/${mp}" 2>/dev/null || true
 done
 
-mksquashfs "${CHROOT_DIR}" "${ISO_DIR}/live/filesystem.squashfs" -comp zstd -Xcompression-level 9 -e boot
+mksquashfs "${CHROOT_DIR}" "${ISO_DIR}/live/filesystem.squashfs" -comp zstd -Xcompression-level 19 -b 1M -e boot
 
 echo "==> [5/6] Configurando menu GRUB com tema ReimsBox..."
 if [[ -f "${SCRIPT_DIR}/reims-installer-assets.py" ]]; then
