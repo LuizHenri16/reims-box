@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "panel"))
 
 import app  # noqa: E402
+import backup as vm_backup  # noqa: E402
+import security as panel_security  # noqa: E402
+import telemetry as host_telemetry  # noqa: E402
 
 
 def _make_dtd(pclk_10khz: int, h_act: int, h_blk: int, v_act: int, v_blk: int) -> bytes:
@@ -639,6 +642,266 @@ class TestBrightnessScript(unittest.TestCase):
             df = next(p for p in info["presets"] if p["id"] == "deskflow")
             self.assertTrue(df["enabled"])
             self.assertEqual(df["connect_addr"], "192.168.1.50:24800")
+
+
+class TestPortableBackup(unittest.TestCase):
+    def test_backup_roundtrip_clone_overwrite_and_tamper(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home = root / "home"
+            vms = root / "vms"
+            media = root / "media"
+            usb = media / "PENDRIVE"
+            usb.mkdir(parents=True)
+            home.mkdir()
+            mac = vms / "mac"
+            mac.mkdir(parents=True)
+            (mac / "vm.toml").write_text('name = "mac"\ncpus = 6\n', encoding="utf-8")
+            (mac / "disk.qcow2").write_bytes(b"QCOW2-FAKE-DISK-DATA" * 64)
+            (mac / "OVMF_VARS.fd").write_bytes(b"VARS-DATA")
+            (mac / "opencore.qcow2").write_bytes(b"OC-DATA")
+
+            targets = vm_backup.list_backup_targets(home, media_roots=(media,))
+            self.assertEqual(len(targets), 2)
+            self.assertEqual(targets[0]["kind"], "local")
+            self.assertEqual(targets[1]["kind"], "external")
+
+            dest_dir = vm_backup.validate_backup_dir(targets[1]["path"], home, media_roots=(media,))
+            res = vm_backup.create_vm_backup(
+                vm="mac",
+                vms_dir=vms,
+                dest_dir=dest_dir,
+                compression="gz",
+                include_opencore=True,
+            )
+            self.assertTrue(res["ok"])
+            archive = Path(res["path"])
+            self.assertTrue(archive.is_file())
+
+            # Path traversal rejected
+            with self.assertRaises(ValueError):
+                vm_backup.validate_backup_dir(str(root / "evil"), home, media_roots=(media,))
+            with self.assertRaises(ValueError):
+                vm_backup.validate_backup_file(str(root / "evil.reimsbackup.tar.gz"), home, media_roots=(media,))
+
+            # Listing reads metadata
+            listed = vm_backup.list_backups(home, media_roots=(media,))
+            self.assertEqual(len(listed), 1)
+            self.assertEqual(listed[0]["vm"], "mac")
+            self.assertTrue(listed[0]["verified"])
+
+            # Restore as clone updates vm.toml name
+            clone_res = vm_backup.restore_vm_backup(archive, vms, target_vm="mac-clone", overwrite=False)
+            self.assertTrue(clone_res["ok"])
+            self.assertIn('name = "mac-clone"', (vms / "mac-clone" / "vm.toml").read_text(encoding="utf-8"))
+            self.assertTrue((vms / "mac-clone" / "opencore.qcow2").is_file())
+
+            # Refuses overwrite unless flag is True
+            with self.assertRaises(FileExistsError):
+                vm_backup.restore_vm_backup(archive, vms, target_vm="mac", overwrite=False)
+
+            # Overwrite preserves existing dir as .mac.bak-*
+            ov_res = vm_backup.restore_vm_backup(archive, vms, target_vm="mac", overwrite=True)
+            self.assertTrue(ov_res["ok"])
+            self.assertIsNotNone(ov_res["backup_previous"])
+            self.assertTrue(Path(ov_res["backup_previous"]).is_dir())
+
+            # Delete removes archive and sidecar
+            vm_backup.delete_backup(archive)
+            self.assertFalse(archive.exists())
+            self.assertFalse(archive.with_name(archive.name + ".json").exists())
+
+    def test_restore_rejects_bad_sha256_and_path_traversal_member(self) -> None:
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bad_tar = root / "bad.reimsbackup.tar.gz"
+            manifest = json.dumps(
+                {
+                    "format": vm_backup.BACKUP_FORMAT,
+                    "vm": "mac",
+                    "files": [{"name": "disk.qcow2", "size": 3, "sha256": "0" * 64}],
+                }
+            ).encode("utf-8")
+            with tarfile.open(bad_tar, "w:gz") as tf:
+                import io
+
+                mi = tarfile.TarInfo("manifest.json")
+                mi.size = len(manifest)
+                tf.addfile(mi, io.BytesIO(manifest))
+                di = tarfile.TarInfo("disk.qcow2")
+                di.size = 3
+                tf.addfile(di, io.BytesIO(b"abc"))
+
+            with self.assertRaises(RuntimeError):
+                vm_backup.restore_vm_backup(bad_tar, root / "vms", target_vm="mac")
+
+            evil_tar = root / "evil.reimsbackup.tar.gz"
+            with tarfile.open(evil_tar, "w:gz") as tf:
+                import io
+
+                ei = tarfile.TarInfo("../escape.txt")
+                ei.size = 2
+                tf.addfile(ei, io.BytesIO(b"hi"))
+
+            with self.assertRaises(ValueError):
+                vm_backup.restore_vm_backup(evil_tar, root / "vms", target_vm="mac")
+
+
+class TestTelemetry(unittest.TestCase):
+    def test_parse_nvidia_smi_csv(self) -> None:
+        sample = "NVIDIA GeForce RTX 4060, 42, 18, 3072, 8188, 56, 48.5, 115.0, 2460, 8501, 35\n"
+        gpus = host_telemetry._parse_nvidia_smi_csv(sample)
+        self.assertEqual(len(gpus), 1)
+        g = gpus[0]
+        self.assertEqual(g["vendor"], "nvidia")
+        self.assertEqual(g["util_pct"], 42.0)
+        self.assertEqual(g["vram_used_mb"], 3072)
+        self.assertEqual(g["vram_total_mb"], 8188)
+        self.assertEqual(g["temp_c"], 56)
+        self.assertEqual(g["power_w"], 48.5)
+        self.assertEqual(g["fan_pct"], 35)
+
+        na_sample = "NVIDIA GTX 1050, 10, [N/A], 512, 4096, 45, [N/A], [N/A], 1354, 3504, [Not Supported]\n"
+        g2 = host_telemetry._parse_nvidia_smi_csv(na_sample)[0]
+        self.assertIsNone(g2["power_w"])
+        self.assertIsNone(g2["fan_pct"])
+
+    def test_collect_sysfs_amd_intel_fans_sensors_cpu_swap(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            drm = root / "drm"
+            amd = drm / "card0" / "device"
+            amd_hm = amd / "hwmon" / "hwmon2"
+            amd_hm.mkdir(parents=True)
+            (amd / "vendor").write_text("0x1002\n", encoding="utf-8")
+            (amd / "gpu_busy_percent").write_text("67\n", encoding="utf-8")
+            (amd / "mem_info_vram_used").write_text(str(2048 * 1024 * 1024), encoding="utf-8")
+            (amd / "mem_info_vram_total").write_text(str(8192 * 1024 * 1024), encoding="utf-8")
+            (amd / "pp_dpm_sclk").write_text("0: 300Mhz\n1: 1850Mhz *\n", encoding="utf-8")
+            (amd_hm / "temp1_input").write_text("62000\n", encoding="utf-8")
+            (amd_hm / "power1_average").write_text("42500000\n", encoding="utf-8")
+            (amd_hm / "fan1_input").write_text("1420\n", encoding="utf-8")
+            (amd_hm / "pwm1").write_text("128\n", encoding="utf-8")
+
+            intel = drm / "card1"
+            (intel / "device").mkdir(parents=True)
+            (intel / "device" / "vendor").write_text("0x8086\n", encoding="utf-8")
+            (intel / "gt_act_freq_mhz").write_text("650\n", encoding="utf-8")
+            (intel / "gt_max_freq_mhz").write_text("1300\n", encoding="utf-8")
+
+            gpus = host_telemetry._collect_sysfs_gpus(drm_dir=drm, fallback_name="AMD Radeon RX 6600")
+            self.assertEqual(len(gpus), 2)
+            self.assertEqual(gpus[0]["vendor"], "amd")
+            self.assertEqual(gpus[0]["name"], "AMD Radeon RX 6600")
+            self.assertEqual(gpus[0]["clock_mhz"], 1850)
+            self.assertEqual(gpus[0]["vram_pct"], 25.0)
+            self.assertEqual(gpus[0]["power_w"], 42.5)
+            self.assertEqual(gpus[1]["vendor"], "intel")
+            self.assertEqual(gpus[1]["freq_ratio_pct"], 50.0)
+
+            hwmon = root / "hwmon"
+            hm0 = hwmon / "hwmon0"
+            hm0.mkdir(parents=True)
+            (hm0 / "name").write_text("coretemp\n", encoding="utf-8")
+            (hm0 / "fan1_input").write_text("2100\n", encoding="utf-8")
+            (hm0 / "fan1_label").write_text("CPU Fan\n", encoding="utf-8")
+            (hm0 / "temp1_input").write_text("54000\n", encoding="utf-8")
+            (hm0 / "temp1_label").write_text("Package id 0\n", encoding="utf-8")
+            self.assertEqual(host_telemetry.collect_fans(hwmon)[0]["rpm"], 2100)
+            self.assertEqual(host_telemetry.collect_sensors(hwmon, root / "tz")[0]["temp_c"], 54)
+
+            cpudir = root / "cpu"
+            (cpudir / "cpu0" / "cpufreq").mkdir(parents=True)
+            (cpudir / "cpu1" / "cpufreq").mkdir(parents=True)
+            (cpudir / "intel_pstate").mkdir(parents=True)
+            (cpudir / "cpu0" / "cpufreq" / "scaling_cur_freq").write_text("2400000\n", encoding="utf-8")
+            (cpudir / "cpu1" / "cpufreq" / "scaling_cur_freq").write_text("3600000\n", encoding="utf-8")
+            (cpudir / "cpu0" / "cpufreq" / "scaling_governor").write_text("powersave\n", encoding="utf-8")
+            (cpudir / "cpu0" / "cpufreq" / "energy_performance_preference").write_text("balance_power\n", encoding="utf-8")
+            (cpudir / "intel_pstate" / "no_turbo").write_text("0\n", encoding="utf-8")
+            cpu_info = host_telemetry.collect_cpu_details(cpudir)
+            self.assertEqual(cpu_info["avg_mhz"], 3000)
+            self.assertEqual(cpu_info["epp"], "balance_power")
+            self.assertTrue(cpu_info["boost"])
+
+            meminfo = root / "meminfo"
+            meminfo.write_text("SwapTotal:       8388608 kB\nSwapFree:        6291456 kB\n", encoding="utf-8")
+            zdir = root / "block"
+            (zdir / "zram0").mkdir(parents=True)
+            (zdir / "zram0" / "mm_stat").write_text("536870912 134217728 200000000\n", encoding="utf-8")
+            sw = host_telemetry.collect_swap_zram(meminfo, zdir)
+            self.assertEqual(sw["swap_total_gb"], 8.0)
+            self.assertEqual(sw["swap_pct"], 25)
+            self.assertEqual(sw["zram_orig_mb"], 512)
+            self.assertEqual(sw["zram_compr_mb"], 128)
+
+
+class TestSecurityModule(unittest.TestCase):
+    def test_local_or_vm_ip(self) -> None:
+        self.assertTrue(panel_security.is_local_or_vm_ip("127.0.0.1"))
+        self.assertTrue(panel_security.is_local_or_vm_ip("::ffff:127.0.0.1"))
+        self.assertTrue(panel_security.is_local_or_vm_ip("::1"))
+        self.assertTrue(panel_security.is_local_or_vm_ip("10.0.2.15"))
+        self.assertFalse(panel_security.is_local_or_vm_ip("192.168.1.25"))
+        self.assertFalse(panel_security.is_local_or_vm_ip("10.0.3.5"))
+
+    def test_auth_store_legacy_pin_and_user_password(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            auth_file = Path(td) / "panel-auth.json"
+            # Legacy PIN-only format compatibility
+            salt = "00" * 16
+            legacy_hash = panel_security.hash_secret("1234", salt, iterations=100_000)
+            auth_file.write_text(json.dumps({"salt": salt, "hash": legacy_hash}), encoding="utf-8")
+            store = panel_security.AuthStore(auth_file)
+            self.assertTrue(store.is_enabled())
+            self.assertEqual(store.info()["mode"], "pin")
+            self.assertTrue(store.verify("1234"))
+            self.assertFalse(store.verify("9999"))
+
+            # Upgrade to username + password
+            store.set_credentials("s3cr3t!", username="luiz")
+            self.assertEqual(store.info()["mode"], "password")
+            self.assertTrue(store.verify("s3cr3t!", username="luiz"))
+            self.assertFalse(store.verify("s3cr3t!", username="other"))
+            self.assertFalse(store.verify("wrong", username="luiz"))
+
+            s1 = store.create_session("luiz", "192.168.1.10")
+            s2 = store.create_session("luiz", "192.168.1.20")
+            self.assertTrue(store.is_valid_session(s1))
+            removed = store.revoke_all(keep_sid=s1)
+            self.assertEqual(removed, 1)
+            self.assertTrue(store.is_valid_session(s1))
+            self.assertFalse(store.is_valid_session(s2))
+            store.revoke_session(s1)
+            self.assertFalse(store.is_valid_session(s1))
+
+            store.set_credentials("")
+            self.assertFalse(store.is_enabled())
+
+    def test_rate_limiter_backoff(self) -> None:
+        rl = panel_security.LoginRateLimiter(max_attempts=3, window_sec=60.0, base_lock_sec=30.0)
+        self.assertEqual(rl.record_failure("1.2.3.4", now=100.0), 0)
+        self.assertEqual(rl.record_failure("1.2.3.4", now=101.0), 0)
+        self.assertEqual(rl.record_failure("1.2.3.4", now=102.0), 30)
+        self.assertGreater(rl.check_blocked("1.2.3.4", now=110.0), 0)
+        self.assertEqual(rl.check_blocked("1.2.3.4", now=140.0), 0)
+        rl.reset("1.2.3.4")
+        self.assertEqual(rl.check_blocked("1.2.3.4", now=140.0), 0)
+
+    def test_self_signed_cert_and_ssl_context(self) -> None:
+        import shutil
+
+        if not shutil.which("openssl"):
+            self.skipTest("openssl unavailable")
+        with tempfile.TemporaryDirectory() as td:
+            tls_dir = Path(td) / "tls"
+            cert_p, key_p = panel_security.ensure_self_signed_cert(tls_dir, lan_ip="192.168.1.10", hostname="reims-desk")
+            self.assertTrue(cert_p.is_file())
+            self.assertTrue(key_p.is_file())
+            ctx = panel_security.build_ssl_context(cert_p, key_p)
+            self.assertIsNotNone(ctx)
 
 
 if __name__ == "__main__":

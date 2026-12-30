@@ -21,6 +21,9 @@ jobs:
         run: |
           python3 -m py_compile \
             panel/app.py \
+            panel/backup.py \
+            panel/security.py \
+            panel/telemetry.py \
             scripts/reimsbox-cli.py \
             scripts/panel-kiosk.py \
             scripts/generate-refind-assets.py \
