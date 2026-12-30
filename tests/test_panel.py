@@ -390,8 +390,9 @@ eDP-1 "BOE (eDP-1)"
                 patch.object(app, "CFG_DIR", cfg_dir),
                 patch.object(app, "DISPLAY_CFG_FILE", cfg_file),
                 patch.object(app, "get_display_info", return_value=fake_info),
+                patch.object(app, "_detect_sway_env", return_value={}),
                 patch.object(app, "_detect_wayland_env", return_value={"WAYLAND_DISPLAY": "wayland-0"}),
-                patch.object(app.shutil, "which", return_value="/usr/bin/wlr-randr"),
+                patch.object(app.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/wlr-randr" if name == "wlr-randr" else None),
                 patch.object(app.subprocess, "run", return_value=fake_run_fail),
             ):
                 ok, msg = app.apply_display_cfg("2560x1440", 120.0, output="DP-1", scale=1.0)
@@ -401,6 +402,52 @@ eDP-1 "BOE (eDP-1)"
             self.assertEqual(saved["outputs"]["DP-1"]["resolution"], "2560x1440")
             self.assertFalse(ok)
             self.assertIn("failed to apply configuration", msg)
+
+    def test_sway_outputs_cmds_and_window_ids(self) -> None:
+        sample = [
+            {
+                "name": "eDP-1",
+                "active": True,
+                "scale": 1.0,
+                "rect": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+                "adaptive_sync_status": "disabled",
+                "current_mode": {"width": 1920, "height": 1080, "refresh": 59999},
+                "modes": [{"width": 1920, "height": 1080, "refresh": 59999}],
+            },
+            {
+                "name": "DP-1",
+                "active": True,
+                "scale": 1.0,
+                "rect": {"x": 1920, "y": 0, "width": 2560, "height": 1440},
+                "adaptive_sync_status": "disabled",
+                "current_mode": {"width": 2560, "height": 1440, "refresh": 60000},
+                "modes": [
+                    {"width": 2560, "height": 1440, "refresh": 60000},
+                    {"width": 1920, "height": 1080, "refresh": 120000},
+                ],
+            },
+        ]
+        parsed = app._parse_sway_outputs(sample)
+        self.assertEqual(parsed["eDP-1"]["raw_hz_by_res"]["1920x1080"], [(60.0, "59.999")])
+        self.assertFalse(parsed["DP-1"]["vrr"])
+
+        mons = [
+            {"name": "eDP-1", "resolution": "1920x1080", "resolutions": ["1920x1080"], "current_hz": 60.0, "enabled": True, "scale": 1.0, "vrr": False, **parsed["eDP-1"]},
+            {"name": "DP-1", "resolution": "2560x1440", "resolutions": ["2560x1440", "1920x1080"], "current_hz": 60.0, "enabled": True, "scale": 1.0, "vrr": False, **parsed["DP-1"]},
+        ]
+        outs = {
+            "eDP-1": {"resolution": "1920x1080", "refresh_hz": 60.0, "scale": 1.0, "vrr": False},
+            "DP-1": {"resolution": "1920x1080", "refresh_hz": 120.0, "scale": 1.0, "vrr": True},
+        }
+        cmds = app._build_sway_output_cmds(mons, outs, "eDP-1", "right", "extend", "DP-1", "1920x1080", 120.0, 1.0, True)
+        edp_cmd = next(c for c in cmds if '"eDP-1"' in c)
+        dp_cmd = next(c for c in cmds if '"DP-1"' in c)
+        self.assertNotIn("mode ", edp_cmd)
+        self.assertIn("mode 1920x1080@120Hz", dp_cmd)
+        self.assertIn("adaptive_sync on", dp_cmd)
+
+        tree = {"type": "root", "nodes": [{"type": "workspace", "nodes": [{"type": "con", "id": 101, "app_id": "reims-vgpu"}, {"type": "con", "id": 202, "app_id": "reims-vgpu"}]}]}
+        self.assertEqual(app._collect_sway_window_ids(tree), [101, 202])
 
 
 class TestReimsEngineInfo(unittest.TestCase):

@@ -574,6 +574,102 @@ def _parse_edid_modes(edid_path: Path) -> tuple[dict[str, list[float]], int | No
     return hz_by_res, max_vfreq
 
 
+def _detect_sway_env() -> dict[str, str]:
+    env = ENV.copy()
+    sock = env.get("SWAYSOCK", "")
+    if sock and Path(sock).exists():
+        return env
+    if _RUN_DIR.is_dir():
+        for cand in sorted(_RUN_DIR.glob("sway-ipc.*.sock")):
+            if cand.exists():
+                env["SWAYSOCK"] = str(cand)
+                return env
+    return env
+
+
+def _parse_sway_outputs(outputs_json: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Converte saida JSON de `swaymsg -t get_outputs` para o mesmo formato de `_parse_wlr_randr_outputs`."""
+    outputs: dict[str, dict[str, Any]] = {}
+    for o in outputs_json:
+        if not isinstance(o, dict) or not o.get("name"):
+            continue
+        name = str(o["name"]).strip()
+        rect = o.get("rect") if isinstance(o.get("rect"), dict) else {}
+        cur_mode = o.get("current_mode") if isinstance(o.get("current_mode"), dict) else {}
+        cur_res = f"{cur_mode['width']}x{cur_mode['height']}" if cur_mode.get("width") and cur_mode.get("height") else None
+        cur_hz = round(float(cur_mode["refresh"]) / 1000.0, 2) if cur_mode.get("refresh") else None
+        try:
+            scale_val = round(float(o.get("scale") or 1.0), 2)
+        except (TypeError, ValueError):
+            scale_val = 1.0
+        resolutions: list[str] = []
+        hz_by_res: dict[str, list[float]] = {}
+        raw_hz_by_res: dict[str, list[tuple[float, str]]] = {}
+        for md in o.get("modes") or []:
+            if not isinstance(md, dict) or not md.get("width") or not md.get("height"):
+                continue
+            r_str = f"{int(md['width'])}x{int(md['height'])}"
+            if r_str not in resolutions:
+                resolutions.append(r_str)
+            ref = md.get("refresh")
+            if ref:
+                hz_f = float(ref) / 1000.0
+                hz_val = round(hz_f, 2)
+                raw_hz = f"{hz_f:.6f}".rstrip("0").rstrip(".")
+                hz_by_res.setdefault(r_str, [])
+                if hz_val not in hz_by_res[r_str]:
+                    hz_by_res[r_str].append(hz_val)
+                raw_list = raw_hz_by_res.setdefault(r_str, [])
+                if all(er != raw_hz for _, er in raw_list):
+                    raw_list.append((hz_val, raw_hz))
+        outputs[name] = {
+            "enabled": bool(o.get("active", False)),
+            "resolutions": resolutions,
+            "hz_by_res": hz_by_res,
+            "raw_hz_by_res": raw_hz_by_res,
+            "current_res": cur_res,
+            "current_hz": cur_hz,
+            "scale": scale_val,
+            "x": int(rect.get("x", 0)),
+            "y": int(rect.get("y", 0)),
+            "vrr": str(o.get("adaptive_sync_status") or "disabled").lower() == "enabled",
+        }
+    return outputs
+
+
+def _collect_sway_window_ids(tree: dict[str, Any]) -> list[int]:
+    ids: list[int] = []
+    def _walk(node: dict[str, Any]) -> None:
+        if node.get("type") == "con" and (node.get("app_id") or node.get("window")) and node.get("id"):
+            ids.append(int(node["id"]))
+        for child in (node.get("nodes") or []) + (node.get("floating_nodes") or []):
+            if isinstance(child, dict):
+                _walk(child)
+    if isinstance(tree, dict):
+        _walk(tree)
+    return ids
+
+
+def focus_primary_vm_window() -> tuple[bool, str]:
+    sway_bin = shutil.which("swaymsg", path=ENV["PATH"])
+    senv = _detect_sway_env()
+    if not sway_bin or not senv.get("SWAYSOCK"):
+        return False, "Sessão Sway (swaymsg) não está ativa; no labwc use Ctrl+Alt+Tab."
+    try:
+        proc = subprocess.run([sway_bin, "-t", "get_tree"], env=senv, capture_output=True, text=True, timeout=4, check=False)
+        if proc.returncode != 0:
+            return False, (proc.stderr or proc.stdout or "Falha ao consultar janelas do Sway.").strip()
+        ids = _collect_sway_window_ids(json.loads(proc.stdout))
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        return False, f"Erro ao consultar Sway: {exc}"
+    if not ids:
+        return False, "Nenhuma janela aberta na sessão Sway."
+    res = subprocess.run([sway_bin, f"[con_id={ids[0]}] focus"], env=senv, capture_output=True, text=True, timeout=4, check=False)
+    if res.returncode != 0:
+        return False, (res.stderr or res.stdout or "Falha ao focar tela principal.").strip()
+    return True, "Foco movido para a janela principal (Display 0)."
+
+
 def _detect_wayland_env() -> dict[str, str]:
     env = ENV.copy()
     if env.get("WAYLAND_DISPLAY"):
@@ -720,11 +816,32 @@ def get_display_info() -> dict[str, Any]:
     saved_outputs = cfg.get("outputs") if isinstance(cfg.get("outputs"), dict) else {}
     saved_primary = str(cfg.get("primary") or "").strip()
 
+    sway_bin = shutil.which("swaymsg", path=ENV["PATH"])
+    senv = _detect_sway_env()
+    sway_active = False
     wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
-    wlr_available = bool(wlr_bin)
+    wlr_available = bool(wlr_bin or sway_bin)
     wlr_active = False
     wlr_outputs: dict[str, dict[str, Any]] = {}
-    if wlr_bin:
+    if sway_bin and senv.get("SWAYSOCK"):
+        try:
+            proc = subprocess.run(
+                [sway_bin, "-t", "get_outputs"],
+                env=senv,
+                capture_output=True,
+                text=True,
+                timeout=4,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                parsed_sway = _parse_sway_outputs(json.loads(proc.stdout))
+                if parsed_sway:
+                    sway_active = True
+                    wlr_active = True
+                    wlr_outputs = parsed_sway
+        except (FileNotFoundError, subprocess.TimeoutExpired, ValueError):
+            pass
+    if not sway_active and wlr_bin:
         wenv = _detect_wayland_env()
         if wenv.get("WAYLAND_DISPLAY"):
             try:
@@ -800,6 +917,7 @@ def get_display_info() -> dict[str, Any]:
                 "saved_hz": s_hz,
                 "saved_resolution": s_res or None,
                 "scale": scale_val,
+                "vrr": bool(out_cfg.get("vrr", wlr_m.get("vrr", False))),
                 "w": mw,
                 "h": mh,
                 "x": int(wlr_m.get("x", 0)),
@@ -842,6 +960,8 @@ def get_display_info() -> dict[str, Any]:
         "saved_hz": primary_info["saved_hz"] if primary_info else cfg.get("refresh_hz"),
         "saved_resolution": primary_info["saved_resolution"] if primary_info else cfg.get("resolution"),
         "scale": primary_info["scale"] if primary_info else 1.0,
+        "compositor": "sway" if sway_active else ("labwc" if wlr_active else "none"),
+        "sway_active": sway_active,
         "wlr_randr": wlr_available,
         "wayland_active": wlr_active,
         "host_model": get_host_model(),
@@ -994,6 +1114,73 @@ def _build_wlr_randr_args(
     return cmd_args
 
 
+def _build_sway_output_cmds(
+    monitors: list[dict[str, Any]],
+    outputs_cfg: dict[str, dict[str, Any]],
+    target_primary: str,
+    target_layout: str,
+    target_mode: str,
+    target_out: str,
+    explicit_res: str | None,
+    explicit_hz: float | None,
+    explicit_scale: float | None,
+    explicit_vrr: bool | None = None,
+) -> list[str]:
+    ordered = _order_monitors_with_primary(monitors, target_primary)
+    _, disabled_names = _filter_monitors_for_mode(ordered, target_mode)
+    pos_input: list[dict[str, Any]] = []
+    for m in ordered:
+        oc = outputs_cfg.get(m["name"], {})
+        cand_res = str(oc.get("resolution") or m["resolution"])
+        known = set((m.get("hz_by_res") or {}).keys()) | set(m.get("resolutions") or [])
+        eff_res = cand_res if (not known or cand_res in known) else str(m["resolution"])
+        eff_scale = oc.get("scale") if oc.get("scale") not in (None, "") else m.get("scale", 1.0)
+        pos_input.append({"name": m["name"], "resolution": eff_res, "scale": eff_scale})
+    pos_map = {n: (px, py) for n, px, py in compute_monitor_layout_positions(pos_input, target_layout, target_mode, target_primary)}
+
+    cmds: list[str] = []
+    for m in ordered:
+        m_name = str(m["name"])
+        if m_name in disabled_names:
+            if m.get("enabled", True):
+                cmds.append(f'output "{m_name}" disable')
+            continue
+        oc = outputs_cfg.get(m_name, {})
+        cur_res = str(m.get("resolution") or "1920x1080")
+        cur_hz = m.get("current_hz")
+        cur_scale = float(m.get("scale") or 1.0)
+        cur_vrr = bool(m.get("vrr", False))
+        was_enabled = bool(m.get("enabled", True))
+        is_edited = bool(target_out and m_name == target_out)
+
+        desired_res = str(oc.get("resolution") or cur_res)
+        known_res = set((m.get("hz_by_res") or {}).keys()) | set(m.get("resolutions") or [])
+        if known_res and desired_res not in known_res:
+            desired_res = cur_res
+        desired_hz_raw = oc.get("refresh_hz")
+        desired_hz = float(desired_hz_raw) if desired_hz_raw not in (None, "") else None
+        desired_scale = float(oc.get("scale")) if oc.get("scale") not in (None, "") else cur_scale
+        desired_vrr = bool(oc.get("vrr", cur_vrr))
+
+        parts = [f'output "{m_name}"', "enable"]
+        mode_differs = desired_res != cur_res or (
+            desired_hz is not None and (cur_hz is None or abs(float(cur_hz) - desired_hz) > 0.5)
+        )
+        if (is_edited and (explicit_res is not None or explicit_hz is not None)) or not was_enabled or mode_differs:
+            mode_str = _pick_exact_mode_str(m, desired_res, desired_hz)
+            if mode_str:
+                parts.append(f"mode {mode_str}")
+        if (is_edited and explicit_scale is not None) or not was_enabled or abs(cur_scale - desired_scale) > 0.02:
+            parts.append(f"scale {desired_scale:g}")
+        if m_name in pos_map:
+            px, py = pos_map[m_name]
+            parts.append(f"pos {px} {py}")
+        if (is_edited and explicit_vrr is not None) or cur_vrr != desired_vrr:
+            parts.append("adaptive_sync on" if desired_vrr else "adaptive_sync off")
+        cmds.append(" ".join(parts))
+    return cmds
+
+
 def apply_display_cfg(
     resolution: str | None,
     refresh_hz: float | None,
@@ -1002,6 +1189,7 @@ def apply_display_cfg(
     scale: float | None = None,
     mode: str | None = None,
     primary: str | None = None,
+    vrr: bool | None = None,
 ) -> tuple[bool, str]:
     info = get_display_info()
     monitors = info.get("monitors") or []
@@ -1056,7 +1244,7 @@ def apply_display_cfg(
     # Evita armadilha: se editar explicitamente um monitor desativado pelo modo atual, volta para extend
     mode_auto_switched = False
     if mode is None and target_out and monitors:
-        edited_any = target_res is not None or hz_num is not None or scale_num is not None
+        edited_any = target_res is not None or hz_num is not None or scale_num is not None or vrr is not None
         if edited_any:
             _, cur_disabled = _filter_monitors_for_mode(_order_monitors_with_primary(monitors, target_primary), target_mode)
             if target_out in cur_disabled:
@@ -1071,6 +1259,8 @@ def apply_display_cfg(
             out_entry["refresh_hz"] = hz_num
         if scale_num is not None:
             out_entry["scale"] = scale_num
+        if vrr is not None:
+            out_entry["vrr"] = bool(vrr)
         if out_entry:
             outputs_cfg[target_out] = out_entry
 
@@ -1103,12 +1293,11 @@ def apply_display_cfg(
         subprocess.run(args, env=ENV, check=False, timeout=8)
 
     applied_live = False
-    wlr_error = ""
-    wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
-    wenv = _detect_wayland_env()
-    if wlr_bin and wenv.get("WAYLAND_DISPLAY") and monitors:
-        cmd_args = _build_wlr_randr_args(
-            wlr_bin=wlr_bin,
+    live_error = ""
+    sway_bin = shutil.which("swaymsg", path=ENV["PATH"])
+    senv = _detect_sway_env()
+    if sway_bin and senv.get("SWAYSOCK") and monitors:
+        sway_cmds = _build_sway_output_cmds(
             monitors=monitors,
             outputs_cfg=outputs_cfg,
             target_primary=target_primary,
@@ -1118,20 +1307,48 @@ def apply_display_cfg(
             explicit_res=target_res,
             explicit_hz=hz_num,
             explicit_scale=scale_num,
+            explicit_vrr=vrr,
         )
-        if len(cmd_args) > 1:
-            res = subprocess.run(
-                cmd_args,
-                env=wenv,
-                capture_output=True,
-                text=True,
-                timeout=6,
-                check=False,
+        all_ok = True
+        errs: list[str] = []
+        for scmd in sway_cmds:
+            res = subprocess.run([sway_bin, scmd], env=senv, capture_output=True, text=True, timeout=6, check=False)
+            if res.returncode != 0:
+                all_ok = False
+                errs.append((res.stderr or res.stdout or f"exit {res.returncode}").strip())
+        if sway_cmds and all_ok:
+            applied_live = True
+        elif errs:
+            live_error = "; ".join(errs)
+    else:
+        wlr_bin = shutil.which("wlr-randr", path=ENV["PATH"])
+        wenv = _detect_wayland_env()
+        if wlr_bin and wenv.get("WAYLAND_DISPLAY") and monitors:
+            cmd_args = _build_wlr_randr_args(
+                wlr_bin=wlr_bin,
+                monitors=monitors,
+                outputs_cfg=outputs_cfg,
+                target_primary=target_primary,
+                target_layout=target_layout,
+                target_mode=target_mode,
+                target_out=target_out,
+                explicit_res=target_res,
+                explicit_hz=hz_num,
+                explicit_scale=scale_num,
             )
-            if res.returncode == 0:
-                applied_live = True
-            else:
-                wlr_error = (res.stderr or res.stdout or f"exit {res.returncode}").strip()
+            if len(cmd_args) > 1:
+                res = subprocess.run(
+                    cmd_args,
+                    env=wenv,
+                    capture_output=True,
+                    text=True,
+                    timeout=6,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    applied_live = True
+                else:
+                    live_error = (res.stderr or res.stdout or f"exit {res.returncode}").strip()
 
     parts = []
     if target_out:
@@ -1142,6 +1359,8 @@ def apply_display_cfg(
         parts.append(f"{hz_num:g} Hz")
     if scale_num is not None:
         parts.append(f"{scale_num:g}x")
+    if vrr is not None:
+        parts.append("VRR ligado" if vrr else "VRR desligado")
     if mode or mode_auto_switched:
         mode_lbl = {"extend": "Estender", "mirror": "Espelhar", "internal": "Só interna", "external": "Só externa"}
         parts.append(f"modo: {mode_lbl.get(target_mode, target_mode)}" if mode_auto_switched else mode_lbl.get(target_mode, target_mode))
@@ -1151,8 +1370,9 @@ def apply_display_cfg(
     if primary:
         parts.append(f"principal: {target_primary}")
     summary = " · ".join(parts) or "Configuração de monitores atualizada"
-    if wlr_error:
-        return False, f"Salvo ({summary}), mas o wlr-randr recusou aplicar ao vivo: {wlr_error}"
+    if live_error:
+        tool_name = "swaymsg" if (sway_bin and senv.get("SWAYSOCK")) else "wlr-randr"
+        return False, f"Salvo ({summary}), mas o {tool_name} recusou aplicar ao vivo: {live_error}"
     if applied_live:
         return True, f"Aplicado ao vivo: {summary}."
     return True, f"Salvo ({summary}). Será aplicado ao abrir o painel ou a VM."
@@ -2978,6 +3198,10 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                 except (TypeError, ValueError):
                     self.send_json({"error": "Escala inválida"}, status=HTTPStatus.BAD_REQUEST)
                     return
+            raw_vrr = body.get("vrr")
+            vrr_val: bool | None = None
+            if raw_vrr is not None:
+                vrr_val = bool(raw_vrr)
             ok, msg = apply_display_cfg(
                 res_val,
                 hz_val,
@@ -2986,11 +3210,20 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                 scale=scale_val,
                 mode=mode_val,
                 primary=primary_val,
+                vrr=vrr_val,
             )
             if not ok:
                 self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
                 return
             self.send_json({"ok": True, "message": msg, "display": get_display_info()})
+            return
+
+        if path == "/api/display/focus-primary":
+            ok, msg = focus_primary_vm_window()
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json({"ok": True, "message": msg})
             return
 
         if path == "/api/vm/wireless":

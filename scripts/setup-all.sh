@@ -114,9 +114,19 @@ EOF
 }
 run_step "Audio PipeWire / WirePlumber" ensure_audio
 
-# 3. Monitor / resolucao real (conector DRM connected -> labwc/rc.xml)
+# 3. Compositor Sway + monitor / resolucao real (gera ~/.config/sway/config)
+ensure_sway() {
+  if ! command -v sway >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      sudo apt-get update -qq && sudo apt-get install -y sway swayidle
+    elif command -v pacman >/dev/null 2>&1; then
+      sudo pacman -S --needed --noconfirm sway swayidle
+    fi
+  fi
+}
+run_step "Compositor Sway" ensure_sway
 if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
-  run_step "Deteccao de monitor e labwc/rc.xml" "${SCRIPT_DIR}/configure-display.sh" --write-rc
+  run_step "Deteccao de monitor e sway/config" "${SCRIPT_DIR}/configure-display.sh" --write-rc
 fi
 
 # 4. Controles termicos e de bateria (notebook/DMI)

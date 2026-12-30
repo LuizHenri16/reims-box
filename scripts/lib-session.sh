@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Funcoes compartilhadas de sessao Wayland/GPU para launch-panel.sh e launch-vm.sh.
+# Funcoes compartilhadas de sessao Wayland/GPU (Sway primario, fallback labwc).
 
 reims_setup_session_env() {
   export PATH="${HOME}/.cargo/bin:${PATH}"
   export XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
   export XCURSOR_THEME="${XCURSOR_THEME:-default}"
+  # Permite Sway em NVIDIA (sem barra swaynag) e fallback software se necessario
+  export WLR_RENDERER_ALLOW_SOFTWARE="${WLR_RENDERER_ALLOW_SOFTWARE:-1}"
+  export SWAY_UNSUPPORTED_GPU="${SWAY_UNSUPPORTED_GPU:-true}"
 
   if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
     local uid_num
@@ -16,6 +19,56 @@ reims_setup_session_env() {
       mkdir -p -m 700 "${XDG_RUNTIME_DIR}"
     fi
   fi
+
+  # Carrega layout de teclado do sistema (ABNT2 etc.) para o Sway/libxkbcommon
+  if [[ -z "${XKB_DEFAULT_LAYOUT:-}" ]]; then
+    if [[ -r /etc/X11/xorg.conf.d/00-keyboard.conf ]]; then
+      local lay mod var opt
+      lay="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbLayout"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1)"
+      mod="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbModel"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1)"
+      var="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbVariant"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1)"
+      opt="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbOptions"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1)"
+      [[ -n "${lay}" ]] && export XKB_DEFAULT_LAYOUT="${lay}"
+      [[ -n "${mod}" ]] && export XKB_DEFAULT_MODEL="${mod}"
+      [[ -n "${var}" ]] && export XKB_DEFAULT_VARIANT="${var}"
+      [[ -n "${opt}" ]] && export XKB_DEFAULT_OPTIONS="${opt}"
+    elif [[ -r /etc/default/keyboard ]]; then
+      local k_lay k_mod k_var k_opt
+      k_lay="$(sed -n 's/^XKBLAYOUT="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1)"
+      k_mod="$(sed -n 's/^XKBMODEL="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1)"
+      k_var="$(sed -n 's/^XKBVARIANT="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1)"
+      k_opt="$(sed -n 's/^XKBOPTIONS="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1)"
+      [[ -n "${k_lay}" ]] && export XKB_DEFAULT_LAYOUT="${k_lay}"
+      [[ -n "${k_mod}" ]] && export XKB_DEFAULT_MODEL="${k_mod}"
+      [[ -n "${k_var}" ]] && export XKB_DEFAULT_VARIANT="${k_var}"
+      [[ -n "${k_opt}" ]] && export XKB_DEFAULT_OPTIONS="${k_opt}"
+    fi
+  fi
+}
+
+reims_find_sway_sock() {
+  if [[ -n "${SWAYSOCK:-}" && -S "${SWAYSOCK}" ]]; then
+    echo "${SWAYSOCK}"
+    return 0
+  fi
+  local uid_num
+  uid_num="$(id -u)"
+  if [[ -d "/run/user/${uid_num}" ]]; then
+    local s
+    for s in "/run/user/${uid_num}"/sway-ipc.*.sock; do
+      if [[ -S "${s}" ]]; then
+        echo "${s}"
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+reims_has_nvidia() {
+  [[ -d /proc/driver/nvidia ]] && return 0
+  command -v lspci >/dev/null 2>&1 && lspci 2>/dev/null | grep -qi 'nvidia' && return 0
+  return 1
 }
 
 reims_setup_gpu_cache_env() {

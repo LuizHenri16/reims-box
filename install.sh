@@ -51,7 +51,7 @@ elif [[ -f /etc/apt/sources.list ]]; then
   done
 fi
 
-echo "==> [3/7] Instalando base, kernel backports (>=7.2), audio, Vulkan e labwc..."
+echo "==> [3/7] Instalando base, kernel backports (>=7.2), audio, Vulkan e Sway..."
 sudo tee /etc/apt/sources.list.d/trixie-backports.sources >/dev/null <<'EOF'
 Types: deb
 URIs: http://deb.debian.org/debian
@@ -85,8 +85,8 @@ sudo apt-get install -y \
   network-manager \
   avahi-daemon \
   libnss-mdns \
-  labwc \
-  cage \
+  sway \
+  swayidle \
   wlr-randr \
   seatd \
   systemd-zram-generator \
@@ -157,7 +157,7 @@ if echo "${GPU_LINES}" | grep -qi 'nvidia'; then
   fi
 fi
 
-echo "==> [5/7] Configurando grupos, linger, ACPI silencioso, labwc e CLI 'reimsbox'..."
+echo "==> [5/7] Configurando grupos, linger, ACPI silencioso, Sway e CLI 'reimsbox'..."
 for grp in kvm render video seat audio; do
   if getent group "${grp}" >/dev/null 2>&1; then
     sudo usermod -aG "${grp}" "${TARGET_USER}"
