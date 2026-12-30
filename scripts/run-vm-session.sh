@@ -69,10 +69,20 @@ PID_LOG="$(mktemp)"
 IDLE_PID=""
 HZ_GUARD_PID=""
 ORIG_GOVS=""
+ORIG_EPP=""
 # Registra inicio da sessao em log persistente para diagnostico rapido
 echo "=== [ReimsBox Session] $(date) | VM=${VM_NAME} | Hz=${REIMS_VGPU_WINDOW_REFRESH_RATE:-auto} ===" > "${SESSION_LOG}"
 
-# Tenta elevar governor de CPU para 'performance' enquanto a VM roda (restaura ao sair)
+is_on_battery() {
+  local bst
+  for bst in /sys/class/power_supply/BAT*/status; do
+    if [[ -r "${bst}" ]] && [[ "$(cat "${bst}" 2>/dev/null || true)" == "Discharging" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 set_cpu_gov() {
   local target="$1"
   for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
@@ -80,9 +90,28 @@ set_cpu_gov() {
     echo "${target}" > "${g}" 2>/dev/null || true
   done
 }
+
+set_cpu_epp() {
+  local target="$1"
+  for e in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+    [[ -w "${e}" ]] || continue
+    echo "${target}" > "${e}" 2>/dev/null || true
+  done
+}
+
 if ls /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor >/dev/null 2>&1; then
   ORIG_GOVS="$(awk 'FNR==1{print; exit}' /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null || true)"
+fi
+if ls /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference >/dev/null 2>&1; then
+  ORIG_EPP="$(awk 'FNR==1{print; exit}' /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference 2>/dev/null || true)"
+fi
+
+if is_on_battery; then
+  set_cpu_gov "powersave"
+  set_cpu_epp "balance_power"
+else
   set_cpu_gov "performance"
+  set_cpu_epp "performance"
 fi
 
 cleanup() {
@@ -94,6 +123,9 @@ cleanup() {
   fi
   if [[ -n "${ORIG_GOVS}" ]]; then
     set_cpu_gov "${ORIG_GOVS}"
+  fi
+  if [[ -n "${ORIG_EPP}" ]]; then
+    set_cpu_epp "${ORIG_EPP}"
   fi
   rm -f "${PID_LOG}"
 }
@@ -120,13 +152,31 @@ if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1; then
   fi
 fi
 
-# Guardiao leve de Hz e hotplug: reaplica Hz se cair para 60 Hz e foca Display 0 se tela externa sair (Sway)
+# Guardiao leve de Hz e hotplug: evita acordar CPU/python a cada 10s em tela unica 60Hz na bateria
 if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
   (
     PREV_ACT=0
     sleep 3
     bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
     while true; do
+      CONN_COUNT=0
+      for sf in /sys/class/drm/card*-*/status; do
+        [[ -r "${sf}" ]] || continue
+        if [[ "$(cat "${sf}" 2>/dev/null || true)" == "connected" ]]; then
+          CONN_COUNT=$((CONN_COUNT + 1))
+        fi
+      done
+      if is_on_battery && [[ "${CONN_COUNT}" -le 1 && -z "${REIMS_VGPU_WINDOW_REFRESH_RATE:-}" ]]; then
+        sleep 60
+        continue
+      fi
+      if is_on_battery && [[ "${CONN_COUNT}" -le 1 ]]; then
+        HZ_INT="${REIMS_VGPU_WINDOW_REFRESH_RATE%%.*}"
+        if [[ "${HZ_INT}" =~ ^[0-9]+$ && "${HZ_INT}" -le 61 ]]; then
+          sleep 60
+          continue
+        fi
+      fi
       sleep 10
       bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
       if [[ -n "${SWAYSOCK:-}" && -S "${SWAYSOCK}" ]] && command -v swaymsg >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then

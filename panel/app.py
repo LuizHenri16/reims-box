@@ -1701,6 +1701,41 @@ def get_battery_info() -> dict[str, Any]:
     }
 
 
+CPU_POLICY_DIR = Path("/sys/devices/system/cpu")
+
+
+def sync_cpu_epp_for_profile(profile: str) -> str | None:
+    """Sincroniza energy_performance_preference (Intel/AMD pstate) com platform_profile."""
+    epp_map = {
+        "quiet": ("balance_power", "power"),
+        "low-power": ("power", "balance_power"),
+        "balanced": ("balance_performance", "default"),
+        "balanced-performance": ("balance_performance", "performance"),
+        "performance": ("performance", "balance_performance"),
+    }
+    prefs = epp_map.get(profile.strip().lower())
+    if not prefs or not CPU_POLICY_DIR.is_dir():
+        return None
+    applied: str | None = None
+    for epp_file in sorted(CPU_POLICY_DIR.glob("cpu*/cpufreq/energy_performance_preference")):
+        avail_file = epp_file.parent / "energy_performance_available_preferences"
+        choices: set[str] = set()
+        if avail_file.is_file():
+            try:
+                choices = set(avail_file.read_text(encoding="utf-8", errors="ignore").split())
+            except OSError:
+                pass
+        chosen = next((c for c in prefs if not choices or c in choices), None)
+        if not chosen:
+            continue
+        try:
+            epp_file.write_text(chosen + "\n", encoding="utf-8")
+            applied = chosen
+        except OSError:
+            pass
+    return applied
+
+
 def get_thermal_info() -> dict[str, Any]:
     fan_rpm: int | None = None
     try:
@@ -3217,7 +3252,8 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
             except OSError as exc:
                 self.send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
-            self.send_json({"ok": True, "profile": profile})
+            epp = sync_cpu_epp_for_profile(profile)
+            self.send_json({"ok": True, "profile": profile, "epp": epp})
             return
 
         if path == "/api/battery/limit":
