@@ -1313,3 +1313,32 @@ pre {
   .liquid-wrap { width: 84px; height: 84px; margin-top: 0; flex-shrink: 0; }
   .gauge-val { font-size: .96rem; margin-top: 0; }
 }
+
+/* Hardware / GPU / Fan / Sensor pills (zero backdrop-filter for iGPU efficiency) */
+.hw-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hw-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 560;
+  color: var(--text-2);
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .14);
+  font-variant-numeric: tabular-nums;
+}
+.hw-chip.warm {
+  color: #ffd38c;
+  border-color: rgba(255, 159, 10, .38);
+  background: rgba(255, 159, 10, .14);
+}
+.hw-chip.hot {
+  color: #ffb3ad;
+  border-color: rgba(255, 69, 58, .42);
+  background: rgba(255, 69, 58, .18);
+}

@@ -32,7 +32,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
           <span class="lbl">Início</span>
         </button>
-        <button class="nav-btn" data-tab="vms" onclick="switchTab('vms')" title="Máquinas Virtuais">
+        <button class="nav-btn" data-tab="vms" onclick="switchTab('vms'); loadBackups()" title="Máquinas Virtuais">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="12" rx="2"/><path d="M6 20h12M12 16v4"/></svg>
           <span class="lbl">VMs</span>
         </button>
@@ -44,7 +44,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
           <span class="lbl">Apps</span>
         </button>
-        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); loadDisplay(); loadVmWireless(); loadVmForwards(); loadSetupState(); checkUpdate(false); loadReimsEngine(false); loadWifi(false)" title="Sistema & Atualizações">
+        <button class="nav-btn" data-tab="system" onclick="switchTab('system'); loadGpuIcds(); loadDisplay(); loadVmWireless(); loadVmForwards(); loadSetupState(); loadSecurityStatus(); checkUpdate(false); loadReimsEngine(false); loadWifi(false)" title="Sistema & Atualizações">
           <svg class="ico-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           <span class="lbl">Sistema</span>
         </button>
@@ -104,6 +104,7 @@
           <p id="pageSub">Visão em tempo real · Debian 13 + KVM + Vulkan</p>
         </div>
         <span id="updBadge" class="status-pill warn" style="display:none;cursor:pointer" onclick="switchTab('system'); checkUpdate(false)" title="Atualização disponível"><span class="dot"></span>Atualização</span>
+        <button id="logoutBtn" class="btn sm" style="display:none" onclick="doLogout()" title="Encerrar sessão">Sair</button>
         <button id="kioskExitBtn" class="btn sm" style="display:none" onclick="window.location.href='reimsbox://exit'" title="Voltar ao terminal (Ctrl+Q)">Terminal</button>
         <span id="taskBadge" class="status-pill"><span id="taskDot" class="dot"></span><span id="taskText">Ocioso</span></span>
       </header>
@@ -288,14 +289,36 @@
               </div>
             </div>
 
-            <div class="card" id="laptopCard" style="display:none">
+            <div class="card" id="laptopCard">
               <div class="card-head" style="margin-bottom:12px">
                 <div>
-                  <h2 class="card-title">Bateria &amp; Térmico</h2>
-                  <p class="card-sub" id="laptopSub">Monitoramento do notebook</p>
+                  <h2 class="card-title">GPU, Energia &amp; Térmico</h2>
+                  <p class="card-sub" id="laptopSub">Telemetria dedicada do host</p>
                 </div>
-                <span class="status-pill" id="batPill"><span class="dot"></span><span id="batStatusTxt">-</span></span>
+                <span class="status-pill" id="batPill" style="display:none"><span class="dot"></span><span id="batStatusTxt">-</span></span>
               </div>
+
+              <div id="gpuTeleBox" class="progress-well" style="margin-bottom:12px">
+                <div class="progress-row" style="margin-bottom:6px">
+                  <span style="font-size:.82rem;color:var(--text-2);font-weight:600" id="gpuTeleName">GPU</span>
+                  <strong id="gpuTeleUtilTxt" style="font-size:.82rem">-</strong>
+                </div>
+                <div class="stripe-track" id="gpuUtilTrack" style="height:7px;margin-bottom:8px;display:none">
+                  <div class="stripe-fill mint" id="gpuUtilFill" style="width:0%"></div>
+                </div>
+                <div id="gpuVramRow" style="display:none;margin-bottom:8px">
+                  <div class="progress-row" style="margin-bottom:4px;font-size:.76rem;color:var(--muted)">
+                    <span>VRAM</span>
+                    <span id="gpuVramTxt">-</span>
+                  </div>
+                  <div class="stripe-track" style="height:6px">
+                    <div class="stripe-fill" id="gpuVramFill" style="width:0%"></div>
+                  </div>
+                </div>
+                <div id="gpuMetricChips" class="hw-chip-row"></div>
+              </div>
+
+              <div id="cpuSysBox" class="hw-chip-row" style="margin-bottom:12px"></div>
 
               <div id="batSection" style="display:none;margin-bottom:14px">
                 <div class="progress-well" style="margin-bottom:10px">
@@ -305,6 +328,10 @@
                   </div>
                   <div class="stripe-track">
                     <div class="stripe-fill mint" id="batStripe"></div>
+                  </div>
+                  <div class="progress-row" style="margin:8px 0 0;font-size:.76rem;color:var(--muted)">
+                    <span id="batPowerTxt">-</span>
+                    <span id="batCyclesTxt">-</span>
                   </div>
                 </div>
                 <div id="batLimitBox" style="display:none">
@@ -318,10 +345,12 @@
               </div>
 
               <div id="thermalSection">
-                <div class="progress-row" style="margin-bottom:8px">
-                  <span style="color:var(--text-2);font-size:.82rem">Ventoinha / Perfil térmico</span>
+                <div class="progress-row" style="margin-bottom:6px">
+                  <span style="color:var(--text-2);font-size:.82rem">Ventoinhas &amp; Perfil térmico</span>
                   <strong id="fanRpmTxt" style="font-size:.82rem">-</strong>
                 </div>
+                <div id="fansList" class="hw-chip-row" style="margin-bottom:8px"></div>
+                <div id="sensorsList" class="hw-chip-row" style="margin-bottom:10px"></div>
                 <div id="profileBtns" class="btn-row"></div>
                 <div id="thermalNote" class="callout" style="display:none;margin-top:10px">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -344,6 +373,44 @@
             <button class="btn primary sm" onclick="switchTab('create')">+ Criar VM</button>
           </div>
           <div id="vmCards" class="vm-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Backup &amp; Restore Portátil (Arquivo Único)</h2>
+              <p class="card-sub">Pacote único com <code>vm.toml</code>, <code>OVMF_VARS.fd</code>, <code>disk.qcow2</code> e verificação SHA-256</p>
+            </div>
+            <button class="btn sm" onclick="withLoading(this, loadBackups)">Atualizar</button>
+          </div>
+          <div class="disp-controls-grid" style="margin-bottom:10px">
+            <div>
+              <label class="field-lbl" for="bakVmSelect">VM</label>
+              <select id="bakVmSelect" style="width:100%"></select>
+            </div>
+            <div>
+              <label class="field-lbl" for="bakDestSelect">Destino (local ou USB)</label>
+              <select id="bakDestSelect" style="width:100%"></select>
+            </div>
+            <div>
+              <label class="field-lbl" for="bakCompSelect">Compressão</label>
+              <select id="bakCompSelect" style="width:100%">
+                <option value="zstd">ZSTD (rápido e compacto)</option>
+                <option value="gz">GZIP (compatível)</option>
+                <option value="none">Sem compressão (mais rápido)</option>
+              </select>
+            </div>
+          </div>
+          <div class="btn-row" style="flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px">
+            <label class="check-opt" style="font-size:.82rem">
+              <input type="checkbox" id="bakIncludeOc" checked> Incluir OpenCore (<code>opencore.qcow2</code>)
+            </label>
+            <button class="btn primary sm" style="margin-left:auto" onclick="withLoading(this, createPortableBackup)">Criar Backup Único</button>
+          </div>
+          <div id="bakList" class="snap-list" style="max-height:260px"></div>
+          <div class="note" style="margin-top:10px;font-size:.77rem;color:var(--muted)">
+            Requer a VM desligada. Na restauração, cada arquivo é validado por SHA-256 antes de substituir (e a VM anterior é preservada em <code>.bak-*</code>).
+          </div>
         </div>
 
         <div class="card">
@@ -793,20 +860,63 @@
             </div>
           </div>
 
-          <div class="card">
+          <div class="card card-wide">
             <div class="card-head">
               <div>
-                <h2 class="card-title">Segurança (PIN do painel)</h2>
-                <p class="card-sub" id="pinStatusTxt">Sem PIN configurado</p>
+                <h2 class="card-title">Segurança (HTTPS 8443 + Login)</h2>
+                <p class="card-sub" id="pinStatusTxt">Sem autenticação configurada</p>
+              </div>
+              <div class="btn-row" style="gap:6px">
+                <span class="status-pill" id="httpsStatusPill"><span class="dot"></span><span id="httpsStatusBadge">HTTP</span></span>
+                <button class="btn sm" id="secLogoutAllBtn" style="display:none" onclick="logoutAllOtherSessions()">Encerrar outras sessões</button>
               </div>
             </div>
-            <div class="btn-row">
-              <input id="newPinInput" type="password" placeholder="Novo PIN (mín. 4 chars)" style="flex:1;min-width:130px" inputmode="numeric">
-              <button class="btn primary sm" onclick="setPin()">Salvar PIN</button>
-              <button class="btn danger sm" id="removePinBtn" style="display:none" onclick="clearPin()">Remover</button>
-            </div>
-            <div class="note" style="margin-top:10px;font-size:.78rem;color:var(--muted)">
-              Recuperação no SSH: <code>reimsbox --clear-pin &amp;&amp; sudo systemctl restart reims-panel</code>.
+            <div class="even-grid" style="gap:14px">
+              <div class="progress-well">
+                <div class="field-lbl" style="margin-bottom:8px">Autenticação do painel</div>
+                <div class="btn-row" style="margin-bottom:8px">
+                  <select id="authModeSel" onchange="toggleAuthModeUi()" style="flex:1">
+                    <option value="pin">PIN rápido (mín. 4 chars)</option>
+                    <option value="password">Usuário + Senha (mín. 6 chars)</option>
+                  </select>
+                </div>
+                <div id="authUserRow" style="display:none;margin-bottom:8px">
+                  <input id="authUserInput" type="text" placeholder="Usuário (ex.: admin)" style="width:100%" autocomplete="username">
+                </div>
+                <div class="btn-row">
+                  <input id="newPinInput" type="password" placeholder="Novo PIN ou senha" style="flex:1;min-width:130px" autocomplete="new-password">
+                  <button class="btn primary sm" onclick="setPin()">Salvar</button>
+                  <button class="btn danger sm" id="removePinBtn" style="display:none" onclick="clearPin()">Remover</button>
+                </div>
+                <div class="note" style="margin-top:8px;font-size:.76rem;color:var(--muted)">
+                  Protegido por PBKDF2-SHA256 + bloqueio automático após 5 tentativas inválidas. Recuperação via SSH: <code>reimsbox --clear-pin &amp;&amp; sudo systemctl restart reims-panel</code>.
+                </div>
+              </div>
+
+              <div class="progress-well">
+                <div class="progress-row" style="margin-bottom:8px">
+                  <span class="field-lbl" style="margin:0">HTTPS na LAN (TLS autoassinado)</span>
+                  <div class="toggle-wrap" id="httpsToggle" onclick="toggleHttps()">
+                    <span>Ativo</span>
+                    <span class="switch"></span>
+                  </div>
+                </div>
+                <div class="btn-row" style="margin-bottom:8px">
+                  <label class="field-lbl" for="httpsPortInput" style="margin:0;white-space:nowrap">Porta</label>
+                  <input id="httpsPortInput" type="number" min="1024" max="65535" value="8443" style="width:96px">
+                  <label class="check-opt" style="font-size:.78rem;flex:1">
+                    <input type="checkbox" id="httpLocalOnlyChk" checked onchange="saveHttpsSettings(false)"> Redirecionar LAN p/ HTTPS
+                  </label>
+                </div>
+                <div class="btn-row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+                  <button class="btn sm" id="downloadCertBtn" style="display:none" onclick="window.location='/api/security/cert'">Baixar .crt</button>
+                  <button class="btn sm" onclick="withLoading(this, () => saveHttpsSettings(true))">Gerar novo cert</button>
+                  <a id="httpsOpenLink" class="btn primary sm" style="display:none;text-decoration:none" target="_blank" rel="noopener">Abrir HTTPS</a>
+                </div>
+                <div class="note" id="httpsNoteTxt" style="font-size:.76rem;color:var(--muted)">
+                  A porta <code>8088</code> continua ativa localmente e para a VM (<code>ReimsBoxBattery.app</code> e kiosk), sem quebrar integrações existentes.
+                </div>
+              </div>
             </div>
           </div>
 
@@ -980,7 +1090,7 @@
       <div class="btn-row" style="margin-bottom:12px">
         <button class="btn primary" style="flex:1" onclick="saveEdit()">Salvar alterações</button>
         <button class="btn" onclick="ejectInstaller()">Ejetar</button>
-        <button class="btn sm" onclick="if(editingVm) window.location='/api/vm/export?vm='+encodeURIComponent(editingVm)">Backup</button>
+        <button class="btn sm" onclick="if(editingVm) window.location='/api/vm/export?vm='+encodeURIComponent(editingVm)">Exportar .toml</button>
       </div>
       <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
         <label class="field-lbl" for="resizeGb">Expandir disco (GB extras — VM desligada)</label>
@@ -1004,6 +1114,24 @@
     </div>
   </div>
 
+  <!-- RESTORE BACKUP MODAL -->
+  <div id="restoreBackdrop" class="backdrop" style="z-index:85" onclick="if(event.target===this) closeRestoreModal()">
+    <div class="modal" style="max-width:400px">
+      <div class="sheet-handle"></div>
+      <h2 class="card-title" style="margin-bottom:6px">Restaurar backup portátil</h2>
+      <p class="card-sub" style="margin-bottom:14px" id="restoreSubTxt">Escolha o nome da VM de destino</p>
+      <label class="field-lbl" for="restoreVmName">Nome da VM de destino</label>
+      <input id="restoreVmName" type="text" placeholder="ex.: mac-restore" style="width:100%;margin-bottom:10px">
+      <label class="check-opt" style="font-size:.81rem;margin-bottom:16px">
+        <input type="checkbox" id="restoreOverwriteChk"> Substituir se já existir (salva cópia <code>.bak-*</code>)
+      </label>
+      <div class="btn-row">
+        <button class="btn" style="flex:1" onclick="closeRestoreModal()">Cancelar</button>
+        <button class="btn primary" style="flex:1" onclick="withLoading(this, confirmRestorePortableBackup)">Restaurar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- CONFIRM BOTTOM SHEET (substitui confirm() nativo) -->
   <div id="confirmBackdrop" class="backdrop" style="z-index:90" onclick="if(event.target===this) resolveConfirm(false)">
     <div class="modal" style="max-width:390px">
@@ -1020,12 +1148,14 @@
   <!-- TOAST CONTAINER -->
   <div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
 
-  <!-- LOCK OVERLAY (quando PIN estiver ativo) -->
+  <!-- LOCK OVERLAY (quando PIN ou Usuário+Senha estiver ativo) -->
   <div id="lockOverlay" class="lock-overlay">
     <div class="lock-card">
       <h2 class="card-title" style="margin-bottom:6px">ReimsBox Bloqueado</h2>
-      <p class="card-sub" style="margin-bottom:16px">Digite seu PIN para acessar o painel</p>
-      <input id="loginPin" type="password" placeholder="PIN" inputmode="numeric" style="text-align:center;margin-bottom:12px" onkeydown="if(event.key==='Enter') doLogin()">
+      <p class="card-sub" id="lockSubTxt" style="margin-bottom:16px">Digite seu PIN para acessar o painel</p>
+      <input id="loginUser" type="text" placeholder="Usuário" autocomplete="username" style="display:none;margin-bottom:10px" onkeydown="if(event.key==='Enter') document.getElementById('loginPin').focus()">
+      <input id="loginPin" type="password" placeholder="PIN" autocomplete="current-password" style="text-align:center;margin-bottom:10px" onkeydown="if(event.key==='Enter') doLogin()">
+      <div id="loginErrTxt" style="display:none;color:var(--coral);font-size:.78rem;margin-bottom:10px"></div>
       <button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>
     </div>
   </div>

@@ -892,44 +892,342 @@ async function saveGpuIcd() {
   toast(d.message || 'GPU Vulkan salva!');
 }
 
+let _authMode = 'pin';
+
+async function loadAuthPromptInfo() {
+  try {
+    const r = await fetch('/api/auth/info');
+    if (!r.ok) return;
+    const d = await r.json();
+    _authMode = d.mode || 'pin';
+    const userEl = document.getElementById('loginUser');
+    const pinEl = document.getElementById('loginPin');
+    const subEl = document.getElementById('lockSubTxt');
+    if (d.mode === 'password') {
+      if (userEl) {
+        userEl.style.display = 'block';
+        if (d.username && !userEl.value) userEl.value = d.username;
+      }
+      if (pinEl) {
+        pinEl.placeholder = 'Senha';
+        pinEl.inputMode = 'text';
+        pinEl.style.textAlign = 'left';
+      }
+      if (subEl) subEl.textContent = 'Entre com usuário e senha';
+    } else {
+      if (userEl) userEl.style.display = 'none';
+      if (pinEl) {
+        pinEl.placeholder = 'PIN';
+        pinEl.inputMode = 'numeric';
+        pinEl.style.textAlign = 'center';
+      }
+      if (subEl) subEl.textContent = 'Digite seu PIN para acessar o painel';
+    }
+  } catch (e) { /* ignore */ }
+}
+
 async function doLogin() {
-  const pin = document.getElementById('loginPin').value;
+  const userEl = document.getElementById('loginUser');
+  const pinEl = document.getElementById('loginPin');
+  const errEl = document.getElementById('loginErrTxt');
+  const username = userEl && userEl.style.display !== 'none' ? userEl.value.trim() : '';
+  const secret = pinEl ? pinEl.value : '';
   const r = await fetch('/api/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin })
+    body: JSON.stringify({ username, password: secret, pin: secret })
   });
-  if (!r.ok) return toast('PIN incorreto.', 'err');
-  document.getElementById('loginPin').value = '';
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = d.error || (r.status === 429 ? 'Muitas tentativas. Aguarde.' : 'Credenciais incorretas.');
+    if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }
+    return toast(msg, 'err');
+  }
+  if (errEl) errEl.style.display = 'none';
+  if (pinEl) pinEl.value = '';
   document.getElementById('lockOverlay').classList.remove('open');
   toast('Bem-vindo ao ReimsBox!');
   refresh();
   loadGpuIcds();
-loadDisplay();
-loadSetupState();
-loadVmWireless();
+  loadDisplay();
+  loadSetupState();
+  loadSecurityStatus();
+  loadVmWireless();
+  loadVmForwards();
+  loadBackups();
+}
+
+async function doLogout() {
+  await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  toast('Sessão encerrada.', 'warn');
+  await loadAuthPromptInfo();
+  document.getElementById('lockOverlay').classList.add('open');
+}
+
+async function logoutAllOtherSessions() {
+  const r = await fetch('/api/auth/logout-all', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keep_current: true })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Erro ao encerrar sessões', 'err');
+  toast(`${d.removed || 0} outra(s) sessão(ões) encerrada(s).`);
+  loadSecurityStatus();
+}
+
+function toggleAuthModeUi() {
+  const mode = document.getElementById('authModeSel').value;
+  const userRow = document.getElementById('authUserRow');
+  const inp = document.getElementById('newPinInput');
+  if (mode === 'password') {
+    userRow.style.display = 'block';
+    inp.placeholder = 'Nova senha (mín. 6 chars)';
+    inp.inputMode = 'text';
+  } else {
+    userRow.style.display = 'none';
+    inp.placeholder = 'Novo PIN (mín. 4 chars)';
+    inp.inputMode = 'numeric';
+  }
 }
 
 async function setPin() {
-  const pin = document.getElementById('newPinInput').value.trim();
-  if (pin.length < 4) return toast('Use pelo menos 4 caracteres.', 'warn');
+  const mode = document.getElementById('authModeSel') ? document.getElementById('authModeSel').value : 'pin';
+  const username = mode === 'password' ? (document.getElementById('authUserInput').value.trim()) : '';
+  const secret = document.getElementById('newPinInput').value.trim();
+  if (mode === 'password' && username.length < 2) return toast('Informe um nome de usuário válido.', 'warn');
+  const minLen = mode === 'password' ? 6 : 4;
+  if (secret.length < minLen) return toast(`Use pelo menos ${minLen} caracteres.`, 'warn');
   const r = await fetch('/api/auth/set', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin })
+    body: JSON.stringify({ username, password: secret, pin: secret })
   });
   const d = await r.json();
-  if (!r.ok) return toast(d.error || 'Erro ao salvar PIN', 'err');
+  if (!r.ok) return toast(d.error || 'Erro ao salvar credenciais', 'err');
   document.getElementById('newPinInput').value = '';
-  toast('PIN ativado com sucesso!');
+  toast(mode === 'password' ? 'Usuário e senha ativados!' : 'PIN ativado com sucesso!');
+  loadSecurityStatus();
   refresh();
 }
 
 async function clearPin() {
-  if (!(await askConfirm('Remover o PIN do painel web?', true, 'Remover PIN'))) return;
+  if (!(await askConfirm('Remover a autenticação do painel web?', true, 'Remover autenticação'))) return;
   const r = await fetch('/api/auth/set', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin: '' })
+    body: JSON.stringify({ pin: '', password: '', username: '' })
   });
-  if (r.ok) { toast('PIN removido.', 'warn'); refresh(); }
+  if (r.ok) {
+    toast('Autenticação removida.', 'warn');
+    loadSecurityStatus();
+    refresh();
+  }
+}
+
+let _httpsState = { enabled: false, port: 8443, localOnly: true };
+
+async function loadSecurityStatus() {
+  try {
+    const r = await fetch('/api/security/status');
+    if (r.status === 401 || !r.ok) return;
+    const d = await r.json();
+    const auth = d.auth || {};
+    _httpsState = {
+      enabled: Boolean(d.https_enabled),
+      port: Number(d.https_port || 8443),
+      localOnly: d.http_local_only !== false,
+    };
+
+    const stTxt = document.getElementById('pinStatusTxt');
+    if (stTxt) {
+      if (auth.enabled) {
+        const lbl = auth.mode === 'password' ? `Usuário "${auth.username}" + Senha ativos` : 'PIN ativado';
+        stTxt.textContent = `${lbl} · ${auth.active_sessions || 0} sessão(ões) ativa(s)`;
+      } else {
+        stTxt.textContent = 'Sem autenticação configurada';
+      }
+    }
+    const rmBtn = document.getElementById('removePinBtn');
+    if (rmBtn) rmBtn.style.display = auth.enabled ? 'inline-flex' : 'none';
+    const loBtn = document.getElementById('logoutBtn');
+    if (loBtn) loBtn.style.display = auth.enabled ? 'inline-flex' : 'none';
+    const loAll = document.getElementById('secLogoutAllBtn');
+    if (loAll) loAll.style.display = (auth.enabled && (auth.active_sessions || 0) > 1) ? 'inline-flex' : 'none';
+
+    const pill = document.getElementById('httpsStatusPill');
+    const badge = document.getElementById('httpsStatusBadge');
+    if (pill && badge) {
+      if (d.https_running) {
+        pill.className = 'status-pill ok';
+        badge.textContent = `HTTPS :${d.https_port}`;
+      } else if (d.https_enabled) {
+        pill.className = 'status-pill err';
+        badge.textContent = 'HTTPS Erro';
+      } else {
+        pill.className = 'status-pill';
+        badge.textContent = `HTTP :${d.http_port || 8088}`;
+      }
+    }
+    const tgl = document.getElementById('httpsToggle');
+    if (tgl) tgl.classList.toggle('on', Boolean(d.https_enabled));
+    const portInp = document.getElementById('httpsPortInput');
+    if (portInp && document.activeElement !== portInp) portInp.value = String(d.https_port || 8443);
+    const localChk = document.getElementById('httpLocalOnlyChk');
+    if (localChk) localChk.checked = d.http_local_only !== false;
+    const certBtn = document.getElementById('downloadCertBtn');
+    if (certBtn) certBtn.style.display = d.cert_exists ? 'inline-flex' : 'none';
+    const openLink = document.getElementById('httpsOpenLink');
+    if (openLink) {
+      if (d.https_running && d.lan_https_url) {
+        openLink.href = d.lan_https_url;
+        openLink.style.display = 'inline-flex';
+      } else {
+        openLink.style.display = 'none';
+      }
+    }
+    const noteEl = document.getElementById('httpsNoteTxt');
+    if (noteEl && d.https_error) {
+      noteEl.innerHTML = `<span style="color:var(--coral)">${esc(d.https_error)}</span>`;
+    } else if (noteEl && d.https_running) {
+      noteEl.innerHTML = `Ativo em <code>${esc(d.lan_https_url)}</code>. Baixe o <code>.crt</code> uma vez para confiar no celular/Mac. A porta <code>8088</code> segue local/VM.`;
+    }
+  } catch (e) { console.error(e); }
+}
+
+async function toggleHttps() {
+  const next = !_httpsState.enabled;
+  if (next && !(await askConfirm('Ativar servidor HTTPS dedicado na porta configurada (mantendo 8088 só local/VM)?', false, 'Ativar HTTPS'))) return;
+  await saveHttpsSettings(false, next);
+}
+
+async function saveHttpsSettings(regenerate = false, enabledOverride = undefined) {
+  const enabled = enabledOverride !== undefined ? enabledOverride : _httpsState.enabled;
+  const https_port = parseInt(document.getElementById('httpsPortInput').value, 10) || 8443;
+  const http_local_only = Boolean(document.getElementById('httpLocalOnlyChk').checked);
+  const r = await fetch('/api/security/https', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, https_port, http_local_only, regenerate_cert: regenerate })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao configurar HTTPS', 'err');
+  toast(d.message || 'Segurança atualizada!');
+  loadSecurityStatus();
+}
+
+async function loadBackups() {
+  const destSel = document.getElementById('bakDestSelect');
+  const listEl = document.getElementById('bakList');
+  const vmSel = document.getElementById('bakVmSelect');
+  if (!destSel || !listEl) return;
+  if (vmSel && lastVms.length && vmSel.options.length !== lastVms.length) {
+    const prev = vmSel.value;
+    vmSel.innerHTML = lastVms.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('');
+    if (prev) vmSel.value = prev;
+  }
+  try {
+    const r = await fetch('/api/vm/backups');
+    if (r.status === 401 || !r.ok) return;
+    const d = await r.json();
+    const prevDest = destSel.value;
+    const targets = d.targets || [];
+    destSel.innerHTML = targets.map(t =>
+      `<option value="${esc(t.path)}" ${t.writable ? '' : 'disabled'}>${esc(t.label)} · ${t.free_gb} GB livres</option>`
+    ).join('');
+    if (prevDest && targets.some(t => t.path === prevDest)) destSel.value = prevDest;
+
+    const compSel = document.getElementById('bakCompSelect');
+    if (compSel && d.tools && !d.tools.zstd && compSel.value === 'zstd') {
+      compSel.value = 'gz';
+    }
+
+    const items = d.backups || [];
+    if (!items.length) {
+      listEl.innerHTML = '<div class="note" style="font-size:.8rem;color:var(--muted)">Nenhum backup portátil encontrado ainda.</div>';
+      return;
+    }
+    listEl.innerHTML = items.map(b => {
+      const dt = String(b.created_at || '').replace('T', ' ').slice(0, 16);
+      const badge = b.verified ? '<span class="mini-badge ok">SHA-256</span>' : '<span class="mini-badge">sem hash</span>';
+      return `<div class="snap-item" style="flex-wrap:wrap">
+        <div style="min-width:160px;flex:1">
+          <div style="font-weight:600;word-break:break-all">${esc(b.name)}</div>
+          <div style="font-size:.72rem;color:var(--muted)">${esc(b.vm || '?')} · ${b.size_gb} GB · ${esc(b.compression)} · ${esc(dt)} ${badge}</div>
+        </div>
+        <div class="btn-row" style="gap:5px">
+          <a class="btn sm" style="text-decoration:none" href="/api/vm/backup/download?path=${encodeURIComponent(b.path)}">Baixar</a>
+          <button class="btn sm" onclick='restorePortableBackup(${JSON.stringify(b.path)}, ${JSON.stringify(b.vm || "")})'>Restaurar</button>
+          <button class="btn danger sm" onclick='deletePortableBackup(${JSON.stringify(b.path)}, ${JSON.stringify(b.name)})'>✕</button>
+        </div>
+      </div>`;
+    }).join('');
+  } catch (e) {
+    listEl.innerHTML = '<div class="note" style="font-size:.8rem;color:var(--coral)">Erro ao listar backups.</div>';
+  }
+}
+
+async function createPortableBackup() {
+  const vm = (document.getElementById('bakVmSelect').value || '').trim();
+  const dest_dir = (document.getElementById('bakDestSelect').value || '').trim();
+  const compression = document.getElementById('bakCompSelect').value;
+  const include_opencore = Boolean(document.getElementById('bakIncludeOc').checked);
+  if (!vm) return toast('Selecione uma VM.', 'warn');
+  if (!(await askConfirm(`Gerar arquivo único de backup para '${vm}'?\nA VM precisa estar desligada.`, false, 'Backup portátil'))) return;
+  const r = await fetch('/api/vm/backup', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ vm, dest_dir, compression, include_opencore })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao iniciar backup', 'err');
+  toast(d.message || 'Backup iniciado!');
+  switchTab('logs');
+  refresh();
+}
+
+let _restoreCtx = null;
+
+function restorePortableBackup(path, origVm) {
+  _restoreCtx = { path, origVm: origVm || 'mac' };
+  document.getElementById('restoreSubTxt').textContent = `Use outro nome para clonar sem sobrescrever '${_restoreCtx.origVm}'.`;
+  document.getElementById('restoreVmName').value = _restoreCtx.origVm;
+  document.getElementById('restoreOverwriteChk').checked = false;
+  document.getElementById('restoreBackdrop').classList.add('open');
+}
+
+function closeRestoreModal() {
+  _restoreCtx = null;
+  document.getElementById('restoreBackdrop').classList.remove('open');
+}
+
+async function confirmRestorePortableBackup() {
+  if (!_restoreCtx) return;
+  const target = document.getElementById('restoreVmName').value.trim();
+  let overwrite = Boolean(document.getElementById('restoreOverwriteChk').checked);
+  if (!target) return toast('Informe o nome da VM de destino.', 'warn');
+  const exists = lastVms.some(v => v.name === target);
+  if (exists && !overwrite) {
+    overwrite = await askConfirm(`A VM '${target}' já existe. Substituir preservando a atual em .bak-*?`, true, 'Restaurar sobre VM existente');
+    if (!overwrite) return;
+  }
+  const { path } = _restoreCtx;
+  closeRestoreModal();
+  const r = await fetch('/api/vm/backup/restore', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path, target_vm: target, overwrite })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao restaurar backup', 'err');
+  toast(d.message || 'Restauração iniciada!');
+  switchTab('logs');
+  refresh();
+}
+
+async function deletePortableBackup(path, name) {
+  if (!(await askConfirm(`Remover permanentemente o backup '${name}'?`, true, 'Remover backup'))) return;
+  const r = await fetch('/api/vm/backup/delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Erro ao remover backup', 'err');
+  toast(d.message || 'Backup removido.');
+  loadBackups();
 }
 
 function closeEdit() {
@@ -1314,9 +1612,8 @@ async function deleteCustomPreset(name) {
   if (r.ok) { customPresets = d.presets || {}; renderPresets(); }
 }
 
-function renderLaptopCard(bat, th) {
+function renderLaptopCard(bat, th, tele) {
   const hasBat = bat && bat.present;
-  const hasTh = th && ((th.choices && th.choices.length) || th.fan_rpm !== null);
   const wrapChip = document.getElementById('chipBatWrap');
   wrapChip.style.display = hasBat ? 'inline-flex' : 'none';
   if (hasBat) {
@@ -1324,15 +1621,90 @@ function renderLaptopCard(bat, th) {
   }
 
   const card = document.getElementById('laptopCard');
-  card.style.display = (hasBat || hasTh) ? 'block' : 'none';
-  if (!hasBat && !hasTh) return;
+  card.style.display = 'block';
 
+  // Dedicated GPU telemetry (NVIDIA / AMD / Intel iGPU)
+  const gpus = (tele && Array.isArray(tele.gpus)) ? tele.gpus : [];
+  const gpu = gpus[0] || null;
+  const gpuBox = document.getElementById('gpuTeleBox');
+  if (gpuBox) {
+    if (gpu) {
+      gpuBox.style.display = 'block';
+      document.getElementById('gpuTeleName').textContent = gpu.name || 'GPU';
+      const utilTrack = document.getElementById('gpuUtilTrack');
+      const utilFill = document.getElementById('gpuUtilFill');
+      const utilTxt = document.getElementById('gpuTeleUtilTxt');
+      if (gpu.util_pct !== null && gpu.util_pct !== undefined) {
+        utilTxt.textContent = `${gpu.util_pct}%`;
+        utilTrack.style.display = 'block';
+        utilFill.style.width = Math.max(2, Math.min(100, gpu.util_pct)) + '%';
+        utilFill.className = 'stripe-fill ' + (gpu.util_pct >= 85 ? 'coral' : (gpu.util_pct >= 55 ? '' : 'mint'));
+      } else if (gpu.freq_ratio_pct !== null && gpu.freq_ratio_pct !== undefined) {
+        utilTxt.textContent = `${gpu.clock_mhz || 0} MHz`;
+        utilTrack.style.display = 'block';
+        utilFill.style.width = Math.max(2, Math.min(100, gpu.freq_ratio_pct)) + '%';
+        utilFill.className = 'stripe-fill mint';
+      } else {
+        utilTxt.textContent = gpu.vendor ? gpu.vendor.toUpperCase() : 'GPU';
+        utilTrack.style.display = 'none';
+      }
+
+      const vramRow = document.getElementById('gpuVramRow');
+      if (gpu.vram_total_mb) {
+        vramRow.style.display = 'block';
+        const usedGb = (gpu.vram_used_mb / 1024).toFixed(1);
+        const totGb = (gpu.vram_total_mb / 1024).toFixed(1);
+        document.getElementById('gpuVramTxt').textContent = `${usedGb} / ${totGb} GB (${gpu.vram_pct || 0}%)`;
+        const vf = document.getElementById('gpuVramFill');
+        vf.style.width = Math.max(2, Math.min(100, gpu.vram_pct || 0)) + '%';
+        vf.className = 'stripe-fill ' + ((gpu.vram_pct || 0) >= 85 ? 'coral' : ((gpu.vram_pct || 0) >= 65 ? '' : 'mint'));
+      } else {
+        vramRow.style.display = 'none';
+      }
+
+      const chips = [];
+      if (gpu.temp_c !== null && gpu.temp_c !== undefined) chips.push(`Temp ${gpu.temp_c}°C`);
+      if (gpu.power_w !== null && gpu.power_w !== undefined) {
+        chips.push(gpu.power_limit_w ? `${gpu.power_w} / ${gpu.power_limit_w} W` : `${gpu.power_w} W`);
+      }
+      if (gpu.clock_mhz) chips.push(gpu.max_clock_mhz ? `Core ${gpu.clock_mhz}/${gpu.max_clock_mhz} MHz` : `Core ${gpu.clock_mhz} MHz`);
+      if (gpu.mem_clock_mhz) chips.push(`Mem ${gpu.mem_clock_mhz} MHz`);
+      if (gpu.fan_pct !== null && gpu.fan_pct !== undefined) chips.push(`Fan ${gpu.fan_pct}%`);
+      if (gpu.fan_rpm !== null && gpu.fan_rpm !== undefined) chips.push(`Fan ${gpu.fan_rpm} RPM`);
+      document.getElementById('gpuMetricChips').innerHTML = chips.map(c => `<span class="hw-chip">${esc(c)}</span>`).join('');
+    } else {
+      gpuBox.style.display = 'none';
+    }
+  }
+
+  // CPU clock/governor/EPP & Swap/ZRAM chips
+  const cpuBox = document.getElementById('cpuSysBox');
+  if (cpuBox) {
+    const cChips = [];
+    const cpu = tele && tele.cpu ? tele.cpu : null;
+    if (cpu) {
+      if (cpu.avg_mhz) cChips.push(`CPU ${cpu.avg_mhz} MHz`);
+      if (cpu.governor) cChips.push(`Gov ${cpu.governor}`);
+      if (cpu.epp) cChips.push(`EPP ${cpu.epp}`);
+      if (cpu.boost !== null && cpu.boost !== undefined) cChips.push(cpu.boost ? 'Boost ON' : 'Boost OFF');
+    }
+    const sw = tele && tele.swap ? tele.swap : null;
+    if (sw && sw.swap_total_gb > 0) {
+      cChips.push(`Swap ${sw.swap_used_gb}/${sw.swap_total_gb} GB`);
+    }
+    if (sw && sw.zram_orig_mb !== null && sw.zram_compr_mb !== null && sw.zram_orig_mb > 0) {
+      cChips.push(`zram ${sw.zram_compr_mb}→${sw.zram_orig_mb} MB`);
+    }
+    cpuBox.innerHTML = cChips.map(c => `<span class="hw-chip">${esc(c)}</span>`).join('');
+  }
+
+  const batPill = document.getElementById('batPill');
   const batSec = document.getElementById('batSection');
+  if (batPill) batPill.style.display = hasBat ? 'inline-flex' : 'none';
   batSec.style.display = hasBat ? 'block' : 'none';
   if (hasBat) {
     document.getElementById('batPctTxt').textContent = `${bat.pct}%`;
     document.getElementById('batHealth').textContent = bat.health_pct ? `Saúde ${bat.health_pct}%` : '';
-    const pill = document.getElementById('batPill');
     const stTxt = document.getElementById('batStatusTxt');
     const stMap = {
       'Charging': 'Carregando',
@@ -1341,19 +1713,42 @@ function renderLaptopCard(bat, th) {
       'Not charging': 'Tomada'
     };
     stTxt.textContent = stMap[bat.status] || bat.status || (bat.ac_online ? 'Tomada' : 'Bateria');
-    pill.className = bat.pct <= 20 && !bat.ac_online ? 'status-pill err' : (bat.ac_online ? 'status-pill ok' : 'status-pill warn');
+    batPill.className = bat.pct <= 20 && !bat.ac_online ? 'status-pill err' : (bat.ac_online ? 'status-pill ok' : 'status-pill warn');
     const stripe = document.getElementById('batStripe');
     stripe.style.width = bat.pct + '%';
     stripe.className = 'stripe-fill ' + (bat.pct <= 20 ? 'coral' : (bat.pct <= 45 ? '' : 'mint'));
+    const pTxt = document.getElementById('batPowerTxt');
+    if (pTxt) pTxt.textContent = bat.power_watts != null ? `${bat.ac_online ? 'Entrada' : 'Consumo'}: ${bat.power_watts} W` : '';
+    const cyTxt = document.getElementById('batCyclesTxt');
+    if (cyTxt) cyTxt.textContent = bat.cycles != null ? `${bat.cycles} ciclos` : '';
     const limBox = document.getElementById('batLimitBox');
     limBox.style.display = bat.charge_limit !== null ? 'block' : 'none';
     if (bat.charge_limit !== null) {
       document.getElementById('laptopSub').textContent = `Limite atual: ${bat.charge_limit}%`;
     }
+  } else {
+    document.getElementById('laptopSub').textContent = gpu ? 'GPU, ventoinhas e sensores do host' : 'Telemetria dedicada do host';
   }
 
+  const fans = (tele && Array.isArray(tele.fans)) ? tele.fans : [];
   const rpmTxt = document.getElementById('fanRpmTxt');
-  rpmTxt.textContent = (th && th.fan_rpm !== null) ? `${th.fan_rpm} RPM` : 'Controle automático (EC)';
+  if (fans.length) {
+    rpmTxt.textContent = `${fans.length} ventoinha${fans.length > 1 ? 's' : ''}`;
+  } else {
+    rpmTxt.textContent = (th && th.fan_rpm !== null) ? `${th.fan_rpm} RPM` : 'Auto (EC)';
+  }
+  const fansList = document.getElementById('fansList');
+  if (fansList) {
+    fansList.innerHTML = fans.map(f => `<span class="hw-chip">${esc(f.label)}: ${f.rpm} RPM</span>`).join('');
+  }
+  const sensors = (tele && Array.isArray(tele.sensors)) ? tele.sensors : [];
+  const sensorsList = document.getElementById('sensorsList');
+  if (sensorsList) {
+    sensorsList.innerHTML = sensors.slice(0, 6).map(s => {
+      const cls = s.temp_c >= 82 ? ' hot' : (s.temp_c >= 68 ? ' warm' : '');
+      return `<span class="hw-chip${cls}">${esc(s.label)} ${s.temp_c}°C</span>`;
+    }).join('');
+  }
   const pBtns = document.getElementById('profileBtns');
   const note = document.getElementById('thermalNote');
   const noteTxt = document.getElementById('thermalNoteTxt');
@@ -1371,8 +1766,10 @@ function renderLaptopCard(bat, th) {
     note.style.display = 'none';
   } else {
     pBtns.innerHTML = '';
-    note.style.display = 'flex';
-    noteTxt.innerHTML = 'A BIOS deste equipamento não expõe controle direto da ventoinha via <code>platform_profile</code>. Rode <code>scripts/enable-laptop-controls.sh</code> para verificar/liberar.';
+    note.style.display = hasBat ? 'flex' : 'none';
+    if (hasBat) {
+      noteTxt.innerHTML = 'A BIOS deste equipamento não expõe controle direto da ventoinha via <code>platform_profile</code>. Rode <code>scripts/enable-laptop-controls.sh</code> para verificar/liberar.';
+    }
   }
 }
 
@@ -1507,6 +1904,7 @@ async function refresh() {
   try {
     const r = await fetch('/api/status');
     if (r.status === 401) {
+      await loadAuthPromptInfo();
       document.getElementById('lockOverlay').classList.add('open');
       return;
     }
@@ -1523,9 +1921,21 @@ async function refresh() {
     if (fwdSel && !fwdSel.options.length && lastVms.length) {
       fwdSel.innerHTML = lastVms.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('');
     }
+    const bakSel = document.getElementById('bakVmSelect');
+    if (bakSel && !bakSel.options.length && lastVms.length) {
+      bakSel.innerHTML = lastVms.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('');
+    }
     const pinOn = Boolean(d.pin_enabled);
-    document.getElementById('pinStatusTxt').textContent = pinOn ? 'PIN ativado (protegido)' : 'Sem PIN configurado';
+    const authInfo = d.auth || {};
+    const stTxtEl = document.getElementById('pinStatusTxt');
+    if (stTxtEl) {
+      stTxtEl.textContent = pinOn
+        ? (authInfo.mode === 'password' ? `Usuário "${authInfo.username}" + Senha ativos` : 'PIN ativado (protegido)')
+        : 'Sem autenticação configurada';
+    }
     document.getElementById('removePinBtn').style.display = pinOn ? 'inline-flex' : 'none';
+    const loBtn = document.getElementById('logoutBtn');
+    if (loBtn) loBtn.style.display = pinOn ? 'inline-flex' : 'none';
     if (d.temps && d.temps.summary) {
       document.getElementById('chipTemp').textContent = d.temps.summary;
     }
@@ -1539,7 +1949,7 @@ async function refresh() {
       renderSpark('sparkRam', d.history.ram, 100);
       renderSpark('sparkTemp', d.history.temp, 105);
     }
-    renderLaptopCard(d.battery, d.thermal);
+    renderLaptopCard(d.battery, d.thermal, d.telemetry);
     const runningCnt = lastVms.filter(v => v.running).length;
     const stoppedCnt = lastVms.length - runningCnt;
 
@@ -1754,6 +2164,8 @@ loadDisplay();
 loadSetupState();
 loadVmWireless();
 loadVmForwards();
+loadSecurityStatus();
+loadBackups();
 checkUpdate(false);
 loadReimsEngine(false);
 startTimer();

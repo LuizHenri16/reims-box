@@ -16,6 +16,7 @@ import secrets
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -24,10 +25,18 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
+
+_PANEL_DIR = str(Path(__file__).resolve().parent)
+if _PANEL_DIR not in sys.path:
+    sys.path.insert(0, _PANEL_DIR)
+
+import backup as vm_backup  # noqa: E402
+import security as panel_security  # noqa: E402
+import telemetry as host_telemetry  # noqa: E402
 
 try:
     import tomllib  # Python 3.11+ (Debian 13 traz Python 3.13)
@@ -50,6 +59,8 @@ EQ_STATE_FILE = CFG_DIR / "audio-eq.json"
 EQ_CUSTOM_PRESETS_FILE = CFG_DIR / "audio-eq-presets.json"
 MIC_STATE_FILE = CFG_DIR / "audio-mic.json"
 AUTH_FILE = CFG_DIR / "panel-auth.json"
+SECURITY_CFG_FILE = CFG_DIR / "panel-security.json"
+TLS_DIR = CFG_DIR / "tls"
 VK_ICD_FILE = CFG_DIR / "vulkan-icd"
 DISPLAY_CFG_FILE = CFG_DIR / "display.json"
 SETUP_STATE_FILE = Path("/var/lib/reimsbox/state.json")
@@ -63,8 +74,9 @@ PIPEWIRE_MIC_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "98-reim
 PIPEWIRE_LATENCY_CONF = HOME / ".config" / "pipewire" / "pipewire.conf.d" / "10-reimsbox-lowlatency.conf"
 HIST_LOCK = threading.Lock()
 METRICS_HISTORY: dict[str, list[int]] = {"cpu": [], "ram": [], "temp": []}
-SESSIONS: set[str] = set()
-SESSIONS_LOCK = threading.Lock()
+AUTH_STORE = panel_security.AuthStore(AUTH_FILE)
+RATE_LIMITER = panel_security.LoginRateLimiter()
+HTTPS_CTRL: panel_security.HttpsListenerController | None = None
 EQ_BANDS = [60, 250, 1000, 4000, 12000]
 EQ_PRESETS: dict[str, list[float]] = {
     "flat": [0, 0, 0, 0, 0],
@@ -1850,6 +1862,7 @@ def get_battery_info() -> dict[str, Any]:
     design = _read_int("energy_full_design") or _read_int("charge_full_design")
     health_pct = min(100, int(round((full / design) * 100))) if full and design else None
     charge_limit = _read_int("charge_control_end_threshold")
+    cycles = _read_int("cycle_count")
 
     power_watts: float | None = None
     p_now = _read_int("power_now")
@@ -1873,6 +1886,7 @@ def get_battery_info() -> dict[str, Any]:
         "ac_online": ac_online,
         "health_pct": health_pct,
         "charge_limit": charge_limit,
+        "cycles": cycles,
         "power_watts": power_watts,
     }
 
@@ -2134,37 +2148,16 @@ def list_snapshots(vm: str) -> list[dict[str, str]]:
     return snaps
 
 
-def _hash_pin(pin: str, salt: str) -> str:
-    return hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), bytes.fromhex(salt), 100_000).hex()
-
-
 def is_pin_enabled() -> bool:
-    return AUTH_FILE.exists()
+    return AUTH_STORE.is_enabled()
 
 
-def verify_pin(pin: str) -> bool:
-    if not AUTH_FILE.exists():
-        return True
-    try:
-        data = json.loads(AUTH_FILE.read_text(encoding="utf-8"))
-        expected = str(data.get("hash", ""))
-        salt = str(data.get("salt", ""))
-        return hmac.compare_digest(_hash_pin(pin, salt), expected)
-    except Exception:
-        return False
+def verify_pin(pin: str, username: str = "") -> bool:
+    return AUTH_STORE.verify(pin, username=username)
 
 
-def set_pin_value(pin: str) -> None:
-    CFG_DIR.mkdir(parents=True, exist_ok=True)
-    if not pin:
-        if AUTH_FILE.exists():
-            AUTH_FILE.unlink()
-        with SESSIONS_LOCK:
-            SESSIONS.clear()
-        return
-    salt = secrets.token_hex(16)
-    AUTH_FILE.write_text(json.dumps({"salt": salt, "hash": _hash_pin(pin, salt)}), encoding="utf-8")
-    os.chmod(AUTH_FILE, 0o600)
+def set_pin_value(pin: str, username: str = "") -> None:
+    AUTH_STORE.set_credentials(pin, username=username)
 
 
 def get_boot_mode() -> str:
@@ -2925,9 +2918,133 @@ def start_background_task(
     return True, "Iniciado"
 
 
+def start_background_callable(
+    name: str,
+    fn: Callable[[Callable[[str], None]], Any],
+) -> tuple[bool, str]:
+    with TASK_LOCK:
+        if TASK_STATE["running"]:
+            return False, f"Já existe uma tarefa em execução: {TASK_STATE['name']}"
+        TASK_STATE.update(
+            {
+                "running": True,
+                "name": name,
+                "exit_code": None,
+                "started_at": int(time.time()),
+                "finished_at": None,
+            }
+        )
+
+    def worker() -> None:
+        code = 1
+        log_lock = threading.Lock()
+
+        def emit(msg: str) -> None:
+            ts = time.strftime("%H:%M:%S")
+            with log_lock:
+                try:
+                    with LOG_FILE.open("a", encoding="utf-8") as fh:
+                        fh.write(f"[{ts}] {msg}\n")
+                        fh.flush()
+                except OSError:
+                    pass
+
+        try:
+            with LOG_FILE.open("w", encoding="utf-8") as fh:
+                fh.write(f"=== {name} ===\n\n")
+            fn(emit)
+            code = 0
+        except Exception as exc:
+            emit(f"ERRO: {exc}")
+        finally:
+            with TASK_LOCK:
+                TASK_STATE["running"] = False
+                TASK_STATE["exit_code"] = code
+                TASK_STATE["finished_at"] = int(time.time())
+
+    threading.Thread(target=worker, daemon=True).start()
+    return True, "Iniciado"
+
+
+def get_security_status() -> dict[str, Any]:
+    cfg = panel_security.load_security_cfg(SECURITY_CFG_FILE)
+    listener = HTTPS_CTRL.status() if HTTPS_CTRL is not None else {"running": False, "port": cfg["https_port"], "error": ""}
+    cert_path = TLS_DIR / "panel.crt"
+    lan_ip = _get_host_lan_ip()
+    return {
+        "auth": AUTH_STORE.info(),
+        "https_enabled": cfg["https_enabled"],
+        "https_port": cfg["https_port"],
+        "http_local_only": cfg["http_local_only"],
+        "https_running": bool(listener["running"]),
+        "https_error": str(listener.get("error", "")),
+        "cert_exists": cert_path.is_file(),
+        "openssl_available": bool(shutil.which("openssl", path=ENV["PATH"])),
+        "lan_https_url": f"https://{lan_ip}:{cfg['https_port']}" if lan_ip else f"https://localhost:{cfg['https_port']}",
+        "http_port": PORT,
+    }
+
+
+def _host_without_port(host_hdr: str) -> str:
+    raw = (host_hdr or "").strip()
+    if raw.startswith("[") and "]" in raw:
+        return raw.split("]", 1)[0] + "]"
+    return raw.split(":", 1)[0] if ":" in raw else (raw or _get_host_lan_ip() or "localhost")
+
+
 class PanelHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
+
+    def end_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
+        super().end_headers()
+
+    def _is_https_req(self) -> bool:
+        return bool(getattr(self.server, "is_https", False))
+
+    def _client_ip(self) -> str:
+        return str(self.client_address[0]) if self.client_address else ""
+
+    def _session_cookie_id(self) -> str:
+        cookie_hdr = self.headers.get("Cookie", "")
+        if not cookie_hdr:
+            return ""
+        c = SimpleCookie()
+        try:
+            c.load(cookie_hdr)
+        except Exception:
+            return ""
+        morsel = c.get("reimsbox_sid")
+        return morsel.value if morsel else ""
+
+    def _cookie_header(self, sid: str, max_age: int | None = None) -> str:
+        parts = [f"reimsbox_sid={sid}", "Path=/", "HttpOnly", "SameSite=Lax"]
+        if self._is_https_req():
+            parts.append("Secure")
+        if max_age is not None:
+            parts.append(f"Max-Age={max_age}")
+        return "; ".join(parts)
+
+    def _maybe_redirect_to_https(self) -> bool:
+        if self._is_https_req():
+            return False
+        cfg = panel_security.load_security_cfg(SECURITY_CFG_FILE)
+        if not cfg.get("https_enabled") or not cfg.get("http_local_only"):
+            return False
+        if HTTPS_CTRL is None or not HTTPS_CTRL.is_running():
+            return False
+        if panel_security.is_local_or_vm_ip(self._client_ip()):
+            return False
+        host = _host_without_port(self.headers.get("Host", ""))
+        target = f"https://{host}:{cfg['https_port']}{self.path}"
+        self.send_response(HTTPStatus.FOUND)
+        self.send_header("Location", target)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
 
     def send_json(self, payload: dict[str, Any], status: int = HTTPStatus.OK) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -2938,21 +3055,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _is_authed(self) -> bool:
-        if not is_pin_enabled():
-            return True
-        cookie_hdr = self.headers.get("Cookie", "")
-        if not cookie_hdr:
-            return False
-        c = SimpleCookie()
-        try:
-            c.load(cookie_hdr)
-        except Exception:
-            return False
-        morsel = c.get("reimsbox_sid")
-        if not morsel:
-            return False
-        with SESSIONS_LOCK:
-            return morsel.value in SESSIONS
+        return AUTH_STORE.is_valid_session(self._session_cookie_id())
 
     def _read_json(self) -> dict[str, Any] | None:
         length = int(self.headers.get("Content-Length", "0"))
@@ -2962,6 +3065,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             return None
 
     def do_GET(self) -> None:  # noqa: N802
+        if self._maybe_redirect_to_https():
+            return
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/manifest.json":
@@ -3014,8 +3119,69 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        if path == "/api/auth/info":
+            self.send_json(AUTH_STORE.info())
+            return
+
+        if path == "/api/security/cert":
+            cert_path = TLS_DIR / "panel.crt"
+            if not cert_path.is_file():
+                self.send_json({"error": "Certificado TLS ainda não gerado."}, status=HTTPStatus.NOT_FOUND)
+                return
+            raw = cert_path.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/x-x509-ca-cert")
+            self.send_header("Content-Disposition", 'attachment; filename="reimsbox-panel.crt"')
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if not self._is_authed():
-            self.send_json({"error": "PIN obrigatório"}, status=HTTPStatus.UNAUTHORIZED)
+            self.send_json({"error": "Autenticação obrigatória"}, status=HTTPStatus.UNAUTHORIZED)
+            return
+
+        if path == "/api/security/status":
+            self.send_json(get_security_status())
+            return
+
+        if path == "/api/telemetry":
+            self.send_json(host_telemetry.get_full_telemetry(path_env=ENV["PATH"], gpu_fallback_name=get_gpu_name()))
+            return
+
+        if path == "/api/vm/backups":
+            self.send_json(
+                {
+                    "targets": vm_backup.list_backup_targets(HOME),
+                    "backups": vm_backup.list_backups(HOME, path_env=ENV["PATH"]),
+                    "tools": vm_backup.detect_backup_tools(path_env=ENV["PATH"]),
+                }
+            )
+            return
+
+        if path == "/api/vm/backup/download":
+            qs = parse_qs(parsed.query)
+            raw_path = str(qs.get("path", [""])[0]).strip()
+            try:
+                archive = vm_backup.validate_backup_file(raw_path, HOME)
+            except (ValueError, FileNotFoundError) as exc:
+                self.send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            size = archive.stat().st_size
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="{archive.name}"')
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            try:
+                with archive.open("rb") as fh:
+                    while True:
+                        chunk = fh.read(vm_backup.CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+            except OSError:
+                pass
             return
 
         if path == "/api/system/update-check":
@@ -3346,6 +3512,9 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                     "boot_mode": get_boot_mode(),
                     "boot_vm": boot_vm,
                     "pin_enabled": is_pin_enabled(),
+                    "auth": AUTH_STORE.info(),
+                    "security": get_security_status(),
+                    "telemetry": host_telemetry.get_full_telemetry(path_env=ENV["PATH"], gpu_fallback_name=get_gpu_name()),
                     "recommendation": get_hw_recommendation(),
                     "vms": list_vms_structured(vm_list),
                     "vm_list": vm_list,
@@ -3358,6 +3527,8 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
         self.send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:  # noqa: N802
+        if self._maybe_redirect_to_https():
+            return
         path = urlparse(self.path).path
         body = self._read_json()
         if body is None:
@@ -3365,45 +3536,228 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
             return
 
         if path == "/api/auth/login":
-            pin = str(body.get("pin", ""))
-            if not verify_pin(pin):
-                self.send_json({"error": "PIN incorreto"}, status=HTTPStatus.UNAUTHORIZED)
+            client_ip = self._client_ip()
+            blocked_s = RATE_LIMITER.check_blocked(client_ip)
+            if blocked_s > 0:
+                self.send_json(
+                    {"error": f"Muitas tentativas inválidas. Aguarde {blocked_s}s.", "retry_after": blocked_s},
+                    status=HTTPStatus.TOO_MANY_REQUESTS,
+                )
                 return
-            sid = secrets.token_urlsafe(24)
-            with SESSIONS_LOCK:
-                SESSIONS.add(sid)
+            username = str(body.get("username", "")).strip()
+            secret = str(body.get("password") or body.get("pin") or body.get("secret") or "")
+            if not verify_pin(secret, username=username):
+                lock_s = RATE_LIMITER.record_failure(client_ip)
+                if lock_s > 0:
+                    self.send_json(
+                        {"error": f"Bloqueado por {lock_s}s após várias tentativas.", "retry_after": lock_s},
+                        status=HTTPStatus.TOO_MANY_REQUESTS,
+                    )
+                    return
+                self.send_json({"error": "Credenciais incorretas"}, status=HTTPStatus.UNAUTHORIZED)
+                return
+            RATE_LIMITER.reset(client_ip)
+            sid = AUTH_STORE.create_session(username=username, client_ip=client_ip)
+            raw = json.dumps({"ok": True, "auth": AUTH_STORE.info()}).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Set-Cookie", self._cookie_header(sid))
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path == "/api/auth/logout":
+            AUTH_STORE.revoke_session(self._session_cookie_id())
             raw = json.dumps({"ok": True}).encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Set-Cookie", f"reimsbox_sid={sid}; Path=/; HttpOnly; SameSite=Lax")
+            self.send_header("Set-Cookie", self._cookie_header("", max_age=0))
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
             return
 
         if not self._is_authed():
-            self.send_json({"error": "PIN obrigatório"}, status=HTTPStatus.UNAUTHORIZED)
+            self.send_json({"error": "Autenticação obrigatória"}, status=HTTPStatus.UNAUTHORIZED)
+            return
+
+        if path == "/api/auth/logout-all":
+            keep = bool(body.get("keep_current", True))
+            cur_sid = self._session_cookie_id() if keep else ""
+            removed = AUTH_STORE.revoke_all(keep_sid=cur_sid)
+            self.send_json({"ok": True, "removed": removed, "auth": AUTH_STORE.info()})
             return
 
         if path == "/api/auth/set":
-            pin = str(body.get("pin", "")).strip()
-            if pin and len(pin) < 4:
-                self.send_json({"error": "Use pelo menos 4 caracteres"}, status=HTTPStatus.BAD_REQUEST)
+            username = str(body.get("username", "")).strip()
+            secret = str(body.get("password") if "password" in body else body.get("pin", "")).strip()
+            if username and not re.match(r"^[A-Za-z0-9._-]{2,32}$", username):
+                self.send_json({"error": "Usuário inválido (2-32 chars: letras, números, ._-)."}, status=HTTPStatus.BAD_REQUEST)
                 return
-            set_pin_value(pin)
-            if pin:
-                sid = secrets.token_urlsafe(24)
-                with SESSIONS_LOCK:
-                    SESSIONS.add(sid)
-                raw = json.dumps({"ok": True, "pin_enabled": True}).encode("utf-8")
+            if secret and len(secret) < (6 if username else 4):
+                min_len = 6 if username else 4
+                self.send_json({"error": f"Use pelo menos {min_len} caracteres."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            set_pin_value(secret, username=username)
+            if secret:
+                sid = AUTH_STORE.create_session(username=username, client_ip=self._client_ip())
+                raw = json.dumps({"ok": True, "pin_enabled": True, "auth": AUTH_STORE.info()}).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Set-Cookie", f"reimsbox_sid={sid}; Path=/; HttpOnly; SameSite=Lax")
+                self.send_header("Set-Cookie", self._cookie_header(sid))
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
                 return
-            self.send_json({"ok": True, "pin_enabled": False})
+            self.send_json({"ok": True, "pin_enabled": False, "auth": AUTH_STORE.info()})
+            return
+
+        if path == "/api/security/https":
+            cfg = panel_security.load_security_cfg(SECURITY_CFG_FILE)
+            enabled = bool(body.get("enabled", cfg["https_enabled"]))
+            local_only = bool(body.get("http_local_only", cfg["http_local_only"]))
+            regen = bool(body.get("regenerate_cert", False))
+            try:
+                https_port = int(body.get("https_port", cfg["https_port"]))
+            except (TypeError, ValueError):
+                self.send_json({"error": "Porta HTTPS inválida"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if not (1024 <= https_port <= 65535) or https_port == PORT:
+                self.send_json({"error": f"Escolha uma porta entre 1024 e 65535 (diferente de {PORT})."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            new_cfg = {
+                "https_enabled": enabled,
+                "https_port": https_port,
+                "http_local_only": local_only,
+            }
+            if enabled or regen:
+                try:
+                    cert_p, key_p = panel_security.ensure_self_signed_cert(
+                        TLS_DIR,
+                        lan_ip=_get_host_lan_ip(),
+                        hostname=platform.node(),
+                        force=regen,
+                    )
+                except RuntimeError as exc:
+                    self.send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                if enabled and HTTPS_CTRL is not None:
+                    ok, msg = HTTPS_CTRL.start(https_port, cert_p, key_p)
+                    if not ok:
+                        self.send_json({"error": msg}, status=HTTPStatus.BAD_REQUEST)
+                        return
+                    panel_security.save_security_cfg(SECURITY_CFG_FILE, new_cfg)
+                    self.send_json({"ok": True, "message": f"{msg} — baixe o certificado .crt para confiar no navegador.", "security": get_security_status()})
+                    return
+            if not enabled and HTTPS_CTRL is not None:
+                HTTPS_CTRL.stop()
+            panel_security.save_security_cfg(SECURITY_CFG_FILE, new_cfg)
+            self.send_json(
+                {
+                    "ok": True,
+                    "message": "Certificado regenerado!" if regen and not enabled else "Configuração HTTPS salva.",
+                    "security": get_security_status(),
+                }
+            )
+            return
+
+        if path == "/api/vm/backup":
+            vm = str(body.get("vm", "")).strip()
+            if not vm or not vm_backup.VALID_VM_RE.match(vm):
+                self.send_json({"error": "Nome de VM inválido"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            reims_bin = shutil.which("reims-ctl", path=ENV["PATH"])
+            vm_list = run_quick([reims_bin, "list"]) if reims_bin else ""
+            for info_vm in list_vms_structured(vm_list):
+                if info_vm["name"] == vm and info_vm["running"]:
+                    self.send_json({"error": "Desligue a VM antes de gerar um backup portátil."}, status=HTTPStatus.CONFLICT)
+                    return
+            raw_dest = str(body.get("dest_dir", "")).strip()
+            try:
+                dest_dir = vm_backup.validate_backup_dir(raw_dest, HOME)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            compression = str(body.get("compression", "zstd")).strip().lower()
+            if compression not in vm_backup.VALID_COMPRESSIONS:
+                self.send_json({"error": "Compressão inválida (zstd, gz ou none)."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            include_oc = bool(body.get("include_opencore", True))
+            ok, msg = start_background_callable(
+                f"Backup portátil ({vm})",
+                lambda emit: vm_backup.create_vm_backup(
+                    vm=vm,
+                    vms_dir=VMS_DIR,
+                    dest_dir=dest_dir,
+                    compression=compression,
+                    include_opencore=include_oc,
+                    path_env=ENV["PATH"],
+                    log=emit,
+                ),
+            )
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                return
+            self.send_json({"ok": True, "message": f"Backup portátil de '{vm}' iniciado! Acompanhe na aba Logs."})
+            return
+
+        if path == "/api/vm/backup/restore":
+            raw_path = str(body.get("path", "")).strip()
+            target_vm = str(body.get("target_vm", "")).strip()
+            overwrite = bool(body.get("overwrite", False))
+            if target_vm and not vm_backup.VALID_VM_RE.match(target_vm):
+                self.send_json({"error": "Nome de VM de destino inválido"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                archive = vm_backup.validate_backup_file(raw_path, HOME)
+            except (ValueError, FileNotFoundError) as exc:
+                self.send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if not target_vm:
+                sidecar = archive.with_name(archive.name + ".json")
+                if sidecar.is_file():
+                    try:
+                        target_vm = str(json.loads(sidecar.read_text(encoding="utf-8")).get("vm", "")).strip()
+                    except (OSError, ValueError):
+                        target_vm = ""
+                if not target_vm:
+                    probed = vm_backup._read_manifest_from_archive(archive, path_env=ENV["PATH"])
+                    if probed:
+                        target_vm = str(probed.get("vm", "")).strip()
+            if target_vm:
+                reims_bin = shutil.which("reims-ctl", path=ENV["PATH"])
+                vm_list = run_quick([reims_bin, "list"]) if reims_bin else ""
+                for info_vm in list_vms_structured(vm_list):
+                    if info_vm["name"] == target_vm and info_vm["running"]:
+                        self.send_json({"error": f"Desligue a VM '{target_vm}' antes de restaurar."}, status=HTTPStatus.CONFLICT)
+                        return
+            ok, msg = start_background_callable(
+                f"Restaurar backup ({archive.name})",
+                lambda emit: vm_backup.restore_vm_backup(
+                    archive=archive,
+                    vms_dir=VMS_DIR,
+                    target_vm=target_vm,
+                    overwrite=overwrite,
+                    path_env=ENV["PATH"],
+                    log=emit,
+                ),
+            )
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                return
+            self.send_json({"ok": True, "message": "Restauração iniciada com validação SHA-256! Acompanhe na aba Logs."})
+            return
+
+        if path == "/api/vm/backup/delete":
+            raw_path = str(body.get("path", "")).strip()
+            try:
+                archive = vm_backup.validate_backup_file(raw_path, HOME)
+                vm_backup.delete_backup(archive)
+            except (ValueError, FileNotFoundError) as exc:
+                self.send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json({"ok": True, "message": f"Backup removido: {archive.name}"})
             return
 
         if path == "/api/brightness":
@@ -4110,6 +4464,20 @@ _load_static_cache()
 
 
 def main() -> None:
+    global HTTPS_CTRL
+    HTTPS_CTRL = panel_security.HttpsListenerController(BIND, PanelHandler, ThreadingHTTPServer)
+    sec_cfg = panel_security.load_security_cfg(SECURITY_CFG_FILE)
+    if sec_cfg["https_enabled"]:
+        try:
+            cert_p, key_p = panel_security.ensure_self_signed_cert(
+                TLS_DIR,
+                lan_ip=_get_host_lan_ip(),
+                hostname=platform.node(),
+            )
+            ok, msg = HTTPS_CTRL.start(sec_cfg["https_port"], cert_p, key_p)
+            print(f"Reims-Book HTTPS: {msg}" if ok else f"Reims-Book HTTPS aviso: {msg}", flush=True)
+        except RuntimeError as exc:
+            print(f"Reims-Book HTTPS aviso: {exc}", flush=True)
     server = ThreadingHTTPServer((BIND, PORT), PanelHandler)
     print(f"Reims-Book panel listening on http://{BIND}:{PORT}", flush=True)
     server.serve_forever()
