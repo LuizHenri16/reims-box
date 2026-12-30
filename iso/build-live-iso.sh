@@ -82,8 +82,13 @@ chroot "${CHROOT_DIR}" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pip
 '
 
 echo "==> [3/6] Injetando payload ReimsBox + Instalador Visual..."
-mkdir -p "${CHROOT_DIR}/opt/reimsbox"
-cp -a "${PROJECT_DIR}/install.sh" "${PROJECT_DIR}/README.md" "${PROJECT_DIR}/scripts" "${PROJECT_DIR}/panel" "${PROJECT_DIR}/iso" "${CHROOT_DIR}/opt/reimsbox/"
+mkdir -p "${CHROOT_DIR}/opt/reimsbox/iso"
+cp -a "${PROJECT_DIR}/install.sh" "${PROJECT_DIR}/README.md" "${PROJECT_DIR}/scripts" "${PROJECT_DIR}/panel" "${CHROOT_DIR}/opt/reimsbox/"
+# Copia iso/ excluindo imagens *.iso ja existentes (evita ISOs aninhadas gigantes!)
+(
+  cd "${PROJECT_DIR}/iso"
+  tar -cf - --exclude='*.iso' --exclude='*.iso.part*' .
+) | tar -xf - -C "${CHROOT_DIR}/opt/reimsbox/iso"
 chmod +x "${CHROOT_DIR}/opt/reimsbox/install.sh" "${CHROOT_DIR}/opt/reimsbox/scripts/"*.sh "${CHROOT_DIR}/opt/reimsbox/iso/live-installer/launch-installer.sh"
 
 # Autologin na tty1 iniciando diretamente o Instalador Visual em fullscreen
