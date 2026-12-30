@@ -133,25 +133,40 @@ cleanup() {
     set_cpu_epp "${ORIG_EPP}"
   fi
   rm -f "${PID_LOG}"
+  if [[ -n "${SLEEP_FLAG:-}" ]]; then
+    rm -f "${SLEEP_FLAG}"
+  fi
 }
 trap cleanup EXIT
 
-# Opcional: desliga a tela fisica via swayidle (DPMS nativo do Sway ou wlopm no labwc)
-# e reaplica os Hz configurados automaticamente ao acordar.
+# Opcional: desliga a tela fisica via swayidle (power off nativo do Sway ou wlopm no labwc)
+# e reaplica os Hz configurados automaticamente ao acordar, sem deixar o hz_guard religar a tela.
 SLEEP_FILE="${HOME}/.config/reims-book/screen-sleep-mins"
+SLEEP_FLAG="${STATE_DIR}/screen-sleeping"
+rm -f "${SLEEP_FLAG}"
+if declare -F reims_find_sway_sock >/dev/null 2>&1; then
+  SWAYSOCK_FOUND="$(reims_find_sway_sock 2>/dev/null || true)"
+  if [[ -n "${SWAYSOCK_FOUND}" ]]; then
+    export SWAYSOCK="${SWAYSOCK_FOUND}"
+  fi
+fi
 if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1; then
   MINS="$(tr -d ' \r\n' < "${SLEEP_FILE}" 2>/dev/null || true)"
   if [[ "${MINS}" =~ ^[0-9]+$ ]] && [[ "${MINS}" -ge 1 ]]; then
     SECS="$((MINS * 60))"
     if [[ -n "${SWAYSOCK:-}" && -S "${SWAYSOCK}" ]] && command -v swaymsg >/dev/null 2>&1; then
+      echo "==> swayidle ativo: desligar tela apos ${MINS} min (${SECS}s)" >> "${SESSION_LOG}"
       swayidle -w \
-        timeout "${SECS}" 'swaymsg "output * dpms off"' \
-        resume "swaymsg 'output * dpms on' && sleep 1 && bash ${SCRIPT_DIR}/configure-display.sh --apply-hz" >/dev/null 2>&1 &
+        timeout "${SECS}" "touch '${SLEEP_FLAG}' && (swaymsg 'output * power off' || swaymsg 'output * dpms off')" \
+        resume "rm -f '${SLEEP_FLAG}' && (swaymsg 'output * power on' || swaymsg 'output * dpms on') && sleep 1 && bash '${SCRIPT_DIR}/configure-display.sh' --apply-hz" \
+        before-sleep "touch '${SLEEP_FLAG}' && (swaymsg 'output * power off' || swaymsg 'output * dpms off')" \
+        after-resume "rm -f '${SLEEP_FLAG}' && (swaymsg 'output * power on' || swaymsg 'output * dpms on') && sleep 1 && bash '${SCRIPT_DIR}/configure-display.sh' --apply-hz" >> "${SESSION_LOG}" 2>&1 &
       IDLE_PID="$!"
     elif command -v wlopm >/dev/null 2>&1; then
+      echo "==> swayidle (wlopm) ativo: desligar tela apos ${MINS} min (${SECS}s)" >> "${SESSION_LOG}"
       swayidle -w \
-        timeout "${SECS}" 'wlopm --off \*' \
-        resume "wlopm --on \* && sleep 1 && bash ${SCRIPT_DIR}/configure-display.sh --apply-hz" >/dev/null 2>&1 &
+        timeout "${SECS}" "touch '${SLEEP_FLAG}' && wlopm --off \\*" \
+        resume "rm -f '${SLEEP_FLAG}' && wlopm --on \\* && sleep 1 && bash '${SCRIPT_DIR}/configure-display.sh' --apply-hz" >> "${SESSION_LOG}" 2>&1 &
       IDLE_PID="$!"
     fi
   fi
@@ -162,7 +177,9 @@ if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
   (
     PREV_ACT=0
     sleep 3
-    bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
+    if [[ ! -f "${SLEEP_FLAG}" ]]; then
+      bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
+    fi
     while true; do
       CONN_COUNT=0
       for sf in /sys/class/drm/card*-*/status; do
@@ -183,6 +200,10 @@ if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
         fi
       fi
       sleep 10
+      # Nunca reaplica mode/enable enquanto a tela estiver em sleep (DPMS/power off)
+      if [[ -f "${SLEEP_FLAG}" ]]; then
+        continue
+      fi
       bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
       if [[ -n "${SWAYSOCK:-}" && -S "${SWAYSOCK}" ]] && command -v swaymsg >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
         CUR_ACT="$(swaymsg -t get_outputs 2>/dev/null | python3 -c 'import json,sys; print(sum(1 for o in json.load(sys.stdin) if o.get("active")))' 2>/dev/null || echo 0)"

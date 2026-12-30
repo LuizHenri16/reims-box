@@ -202,6 +202,66 @@ class TestInstallPlannerExhaustive(unittest.TestCase):
         self.assertEqual(plan["disk"]["root_part"], "/dev/sda2")
         self.assertTrue(plan["disk"]["format_efi"])
 
+    def test_free_space_skips_used_part_numbers_when_creating_efi(self) -> None:
+        lsblk = json.dumps(
+            {
+                "blockdevices": [
+                    {
+                        "name": "sda",
+                        "path": "/dev/sda",
+                        "size": 256 * GIB,
+                        "type": "disk",
+                        "model": "SSD",
+                        "tran": "sata",
+                        "rm": False,
+                        "children": [
+                            {"name": "sda1", "path": "/dev/sda1", "size": 50 * GIB, "type": "part", "fstype": "ntfs", "label": "Windows", "mountpoint": ""},
+                            {"name": "sda3", "path": "/dev/sda3", "size": 50 * GIB, "type": "part", "fstype": "ext4", "label": "Dados", "mountpoint": ""},
+                        ],
+                    }
+                ]
+            }
+        )
+        parted = "\n".join(
+            [
+                "BYT;",
+                f"/dev/sda:{256 * GIB}B:scsi:512:512:gpt:SSD:;",
+                f"1:{101 * GIB}B:{201 * GIB}B:{100 * GIB}B:free;",
+            ]
+        )
+        disks = disk_planner.parse_lsblk_disks(lsblk, parted_free_by_dev={"/dev/sda": parted})
+        plan = disk_planner.build_install_plan(
+            disks,
+            {"mode": "free_space", "disk_path": "/dev/sda", "account": self.acct},
+            is_uefi=True,
+        )
+        self.assertTrue(plan["disk"]["create_efi"])
+        self.assertEqual(plan["disk"]["efi_part"], "/dev/sda2")
+        self.assertEqual(plan["disk"]["root_part"], "/dev/sda4")
+        self.assertEqual(plan["disk"]["efi_part_num"], 2)
+        self.assertEqual(plan["disk"]["root_part_num"], 4)
+        self.assertEqual(plan["disk"]["existing_partitions"], ["/dev/sda1", "/dev/sda3"])
+
+        logs: list[str] = []
+        installer_exec.execute_install_plan(plan, ROOT, lambda _st, _pct, msg: logs.append(msg) if msg else None, dry_run=True)
+        joined = "\n".join(logs)
+        self.assertIn("set 2 esp on", joined)
+        self.assertIn("mkfs.fat -F 32 -n EFI /dev/sda2", joined)
+        self.assertIn("mkfs.ext4 -F -L ReimsBox /dev/sda4", joined)
+        self.assertNotIn("mkfs.ext4 -F -L ReimsBox /dev/sda3", joined)
+
+        # Fail-closed guards: tampered root_part, tampered efi_part, and missing existing_partitions
+        for bad_disk in (
+            dict(plan["disk"], root_part="/dev/sda3"),
+            dict(plan["disk"], efi_part="/dev/sda1"),
+            {k: v for k, v in plan["disk"].items() if k != "existing_partitions"},
+        ):
+            bad = dict(plan, disk=bad_disk)
+            bad_logs: list[str] = []
+            with self.assertRaises(RuntimeError):
+                installer_exec.execute_install_plan(bad, ROOT, lambda _st, _pct, msg: bad_logs.append(msg) if msg else None, dry_run=True)
+            self.assertNotIn("mkfs", "\n".join(bad_logs))
+
     def test_free_space_bios_legacy_no_efi(self) -> None:
         only_blank = [d for d in self.disks if d["name"] == "sda"]
         plan = disk_planner.build_install_plan(

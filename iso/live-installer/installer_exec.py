@@ -205,6 +205,21 @@ def execute_install_plan(
     is_uefi = bool(plan.get("is_uefi", True))
     mode = disk_plan["mode"]
 
+    # Fail-closed safety guard: in free_space mode, never format a pre-existing partition
+    if mode == "free_space":
+        existing_raw = disk_plan.get("existing_partitions")
+        if not isinstance(existing_raw, list):
+            raise RuntimeError("Plano free_space sem lista existing_partitions — execução abortada por segurança.")
+        existing_set = {str(p) for p in existing_raw}
+        if disk_plan.get("format_root") and str(disk_plan.get("root_part") or "") in existing_set:
+            raise RuntimeError(
+                f"Segurança: recusando formatar partição existente '{disk_plan.get('root_part')}' no modo free_space."
+            )
+        if disk_plan.get("format_efi") and str(disk_plan.get("efi_part") or "") in existing_set:
+            raise RuntimeError(
+                f"Segurança: recusando formatar EFI existente '{disk_plan.get('efi_part')}' no modo free_space."
+            )
+
     # Stage 1: Partitioning
     progress_cb("Particionando disco", 10, f"Iniciando modo '{mode}'...")
     if mode == "whole_disk":
@@ -226,8 +241,9 @@ def execute_install_plan(
         if disk_plan.get("create_efi"):
             s_mb = max(1, disk_plan["efi_start_bytes"] // (1024 * 1024))
             e_mb = disk_plan["efi_end_bytes"] // (1024 * 1024)
+            efi_num = disk_plan.get("efi_part_num") or disk_plan.get("part_num")
             _run(["parted", "-s", dpath, "mkpart", "ESP", "fat32", f"{s_mb}MiB", f"{e_mb}MiB"], emit, dry_run)
-            _run(["parted", "-s", dpath, "set", str(disk_plan["part_num"]), "esp", "on"], emit, dry_run)
+            _run(["parted", "-s", dpath, "set", str(efi_num), "esp", "on"], emit, dry_run)
         rs_mb = max(1, disk_plan["root_start_bytes"] // (1024 * 1024))
         re_mb = disk_plan["root_end_bytes"] // (1024 * 1024)
         _run(["parted", "-s", dpath, "mkpart", "ReimsBox", "ext4", f"{rs_mb}MiB", f"{re_mb}MiB"], emit, dry_run)

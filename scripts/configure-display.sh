@@ -391,7 +391,11 @@ for m in plan.get("active", []):
     rect = lv.get("rect") or {}
     cur_x, cur_y = int(rect.get("x", 0)), int(rect.get("y", 0))
     is_active = bool(lv.get("active", False))
+    is_powered_off = (lv.get("power") is False) or (lv.get("dpms") is False)
     cur_vrr = str(lv.get("adaptive_sync_status") or "disabled").lower()
+    if ensure and is_powered_off:
+        # Nao acorda a tela enquanto estiver em sleep (power/dpms off)
+        continue
 
     modes = lv.get("modes") or []
     live_res_set = {f"{md['width']}x{md['height']}" for md in modes if md.get("width") and md.get("height")}

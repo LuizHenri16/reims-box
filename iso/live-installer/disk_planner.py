@@ -226,16 +226,24 @@ def _find_best_efi(disks: list[dict[str, Any]], preferred_disk: dict[str, Any]) 
     return None
 
 
-def _next_partition_number(disk: dict[str, Any]) -> int:
+def _used_partition_numbers(disk: dict[str, Any]) -> set[int]:
     used: set[int] = set()
     for p in disk.get("partitions", []):
         m = re.search(r"(\d+)$", str(p.get("name", "")))
         if m:
             used.add(int(m.group(1)))
+    return used
+
+
+def _next_partition_numbers(disk: dict[str, Any], count: int) -> list[int]:
+    used = _used_partition_numbers(disk)
+    nums: list[int] = []
     n = 1
-    while n in used:
+    while len(nums) < count:
+        if n not in used:
+            nums.append(n)
         n += 1
-    return n
+    return nums
 
 
 def _part_device_path(disk_path: str, part_num: int) -> str:
@@ -339,23 +347,28 @@ def build_install_plan(
             if wanted_b < int(gap["size_bytes"]):
                 end_b = _align_down(int(gap["start_bytes"]) + wanted_b, MIB)
         final_bytes = end_b - int(gap["start_bytes"])
-        part_num = _next_partition_number(disk)
-        root_part = _part_device_path(disk["path"], part_num)
+        existing_partitions = sorted(str(p.get("path") or "") for p in disk.get("partitions", []) if p.get("path"))
+        existing_set = set(existing_partitions)
 
-        efi_part = None
+        efi_part: str | None = None
+        efi_part_num: int | None = None
+        root_part_num: int
         create_efi = False
         if is_uefi:
             existing_efi = _find_best_efi(disks, disk)
             if existing_efi:
                 efi_part = existing_efi["path"]
+                root_part_num = _next_partition_numbers(disk, 1)[0]
+                root_part = _part_device_path(disk["path"], root_part_num)
                 actions.append(f"Reutilizar partição EFI existente {efi_part} (/boot/efi) SEM formatar")
             else:
-                # Carve 512 MiB EFI inside the free gap if none exists
+                # Carve 512 MiB EFI inside the free gap if none exists, skipping ALL used numbers
                 if final_bytes < MIN_ROOT_BYTES + EFI_SIZE_BYTES:
                     raise ValueError("Espaço insuficiente para criar EFI (512 MB) + raiz (>= 30 GB).")
+                efi_part_num, root_part_num = _next_partition_numbers(disk, 2)
                 efi_end = int(gap["start_bytes"]) + EFI_SIZE_BYTES
-                efi_part = root_part
-                root_part = _part_device_path(disk["path"], part_num + 1)
+                efi_part = _part_device_path(disk["path"], efi_part_num)
+                root_part = _part_device_path(disk["path"], root_part_num)
                 create_efi = True
                 actions.append(f"Criar nova partição EFI FAT32 de 512 MB em {efi_part}")
                 gap_root_start = efi_end
@@ -363,7 +376,14 @@ def build_install_plan(
             if not create_efi:
                 gap_root_start = int(gap["start_bytes"])
         else:
+            root_part_num = _next_partition_numbers(disk, 1)[0]
+            root_part = _part_device_path(disk["path"], root_part_num)
             gap_root_start = int(gap["start_bytes"])
+
+        if root_part in existing_set:
+            raise ValueError(f"Colisão detectada: partição raiz '{root_part}' já existe em {disk['path']}.")
+        if create_efi and efi_part in existing_set:
+            raise ValueError(f"Colisão detectada: partição EFI '{efi_part}' já existe em {disk['path']}.")
 
         if disk.get("has_windows"):
             warnings.append("Windows detectado neste disco — nenhuma partição existente será apagada ou formatada.")
@@ -373,17 +393,20 @@ def build_install_plan(
             {
                 "disk_path": disk["path"],
                 "create_gpt": bool(disk.get("is_empty")),
+                "existing_partitions": existing_partitions,
                 "root_part": root_part,
+                "root_part_num": root_part_num,
                 "root_start_bytes": gap_root_start,
                 "root_end_bytes": end_b,
                 "root_size_gb": round(final_bytes / GIB, 1),
                 "format_root": True,
                 "efi_part": efi_part,
+                "efi_part_num": efi_part_num,
                 "efi_start_bytes": int(gap["start_bytes"]) if create_efi else None,
                 "efi_end_bytes": int(gap["start_bytes"]) + EFI_SIZE_BYTES if create_efi else None,
                 "create_efi": create_efi,
                 "format_efi": create_efi,
-                "part_num": part_num,
+                "part_num": efi_part_num if create_efi else root_part_num,
                 "has_windows": bool(disk.get("has_windows")),
             }
         )
