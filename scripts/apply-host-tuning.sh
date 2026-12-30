@@ -39,6 +39,17 @@ EOF
   fi
 fi
 
+# Desativa damon_stat (apenas telemetria de RAM ligada por padrao no kernel 7.3+ backports;
+# evita kdamond.0 queimando ~5-8% de CPU e bateria varrendo a RAM da VM sem ganho funcional).
+if [[ -f /sys/module/damon_stat/parameters/enabled ]]; then
+  echo N | sudo tee /sys/module/damon_stat/parameters/enabled >/dev/null 2>&1 || true
+  if [[ -d /etc/tmpfiles.d ]]; then
+    sudo tee /etc/tmpfiles.d/reimsbox-damon.conf >/dev/null <<'EOF'
+w /sys/module/damon_stat/parameters/enabled - - - - N
+EOF
+  fi
+fi
+
 # Configura zram (swap comprimida em RAM com zstd) para evitar OOM em picos da VM/Vulkan
 ZRAM_CONF="/etc/systemd/zram-generator.conf"
 if dpkg -s systemd-zram-generator >/dev/null 2>&1 || [[ -x /usr/lib/systemd/system-generators/zram-generator ]]; then
