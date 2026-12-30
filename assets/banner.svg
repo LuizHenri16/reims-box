@@ -8,16 +8,26 @@
       <stop offset="0%" stop-color="#86efac" stop-opacity="0.15"/>
       <stop offset="100%" stop-color="#141517" stop-opacity="0"/>
     </radialGradient>
+    <linearGradient id="rbTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#64d2ff"/>
+      <stop offset="100%" stop-color="#0a84ff"/>
+    </linearGradient>
+    <linearGradient id="rbBase" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#30d158"/>
+      <stop offset="100%" stop-color="#0a84ff"/>
+    </linearGradient>
   </defs>
   <rect x="0" y="0" width="960" height="220" rx="22" fill="#141517"/>
   <rect x="0" y="0" width="960" height="220" rx="22" fill="url(#gAmber)"/>
   <rect x="0" y="0" width="960" height="220" rx="22" fill="url(#gMint)"/>
   <rect x="1" y="1" width="958" height="218" rx="21" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="2"/>
 
-  <!-- Icon mark -->
-  <rect x="44" y="64" width="68" height="68" rx="18" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1.5"/>
-  <rect x="72" y="79" width="12" height="38" rx="3" fill="#e9f59d"/>
-  <rect x="59" y="92" width="38" height="12" rx="3" fill="#e9f59d"/>
+  <!-- Icon mark (Cubo de Vidro em Camadas) -->
+  <rect x="44" y="64" width="68" height="68" rx="18" fill="#141c2b" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1.5"/>
+  <path d="M78 100 L99 110 L78 120 L57 110 Z" fill="url(#rbBase)" opacity="0.58"/>
+  <path d="M78 89 L99 99 L78 109 L57 99 Z" fill="url(#rbTop)" opacity="0.78"/>
+  <path d="M78 74 L99 84 L78 94 L57 84 Z" fill="url(#rbTop)" stroke="#e8f4ff" stroke-opacity="0.6" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M78 77 L92 84 L78 91 L64 84 Z" fill="#ffffff" opacity="0.22"/>
 
   <!-- Title & subtitle -->
   <text x="134" y="98" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="42" font-weight="700" fill="#f3f4f6" letter-spacing="-1">ReimsBox</text>
@@ -31,16 +41,16 @@
   <text x="249" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">Kernel 7.3+ KVM</text>
 
   <rect x="318" y="158" width="122" height="30" rx="15" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10"/>
-  <text x="379" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">labwc + Tap-to-Click</text>
+  <text x="379" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">Sway + Gestos</text>
 
   <rect x="450" y="158" width="130" height="30" rx="15" fill="#f0a94c" fill-opacity="0.12" stroke="#f0a94c" stroke-opacity="0.30"/>
-  <text x="515" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#f0a94c">Painel Mobile + EQ</text>
+  <text x="515" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#f0a94c">Painel Tahoe + EQ</text>
 
-  <rect x="590" y="158" width="118" height="30" rx="15" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10"/>
-  <text x="649" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">CLI Interativa</text>
+  <rect x="590" y="158" width="120" height="30" rx="15" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="650" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">Backup + HTTPS</text>
 
-  <rect x="718" y="158" width="108" height="30" rx="15" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10"/>
-  <text x="772" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">GRUB Custom</text>
+  <rect x="720" y="158" width="114" height="30" rx="15" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="777" y="178" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" font-weight="600" fill="#d1d5db">rEFInd + ISO</text>
 
   <!-- Right decorative meter -->
   <rect x="852" y="66" width="64" height="64" rx="16" fill="#1e1f22" stroke="#ffffff" stroke-opacity="0.09"/>

@@ -3150,13 +3150,18 @@ class PanelHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/icon.svg":
-            svg = (
-                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
-                '<rect width="128" height="128" rx="28" fill="#141517"/>'
-                '<rect x="52" y="28" width="24" height="72" rx="6" fill="#e9f59d"/>'
-                '<rect x="28" y="52" width="72" height="24" rx="6" fill="#e9f59d"/>'
-                '</svg>'
-            ).encode("utf-8")
+            logo_file = Path(__file__).resolve().parent.parent / "assets" / "logo.svg"
+            if logo_file.is_file():
+                svg = logo_file.read_bytes()
+            else:
+                svg = (
+                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
+                    '<rect x="2" y="2" width="124" height="124" rx="28" fill="#111927"/>'
+                    '<path d="M64 68 L102 86 L64 104 L26 86 Z" fill="#30d158" opacity="0.6"/>'
+                    '<path d="M64 48 L102 66 L64 84 L26 66 Z" fill="#0a84ff" opacity="0.8"/>'
+                    '<path d="M64 22 L102 40 L64 58 L26 40 Z" fill="#64d2ff"/>'
+                    '</svg>'
+                ).encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
             self.send_header("Content-Length", str(len(svg)))

@@ -56,38 +56,109 @@ def bg_px(x: int, y: int, w: int, h: int) -> tuple[int, int, int, int]:
     return (r, g, b, 255)
 
 
+def _in_diamond(x: float, y: float, cx: float, cy: float, rx: float, ry: float) -> bool:
+    return (abs(x - cx) / rx + abs(y - cy) / ry) <= 1.0
+
+
+def _sample_glass_cube(x: float, y: float, cx: float, cy: float, scale: float) -> tuple[int, int, int, int]:
+    """Desenha as 3 camadas isometricas (Cubo de Vidro Tahoe) com composicao alpha."""
+    rx = 34.0 * scale
+    ry = 16.0 * scale
+    # Camadas da base para o topo: (dy, rgb, alpha)
+    layers = (
+        (22.0 * scale, (48, 209, 88), 0.58),   # Linux / KVM base (verde -> azul suave)
+        (4.0 * scale, (10, 132, 255), 0.80),   # Vulkan / Metal bridge
+        (-20.0 * scale, (100, 210, 255), 1.0), # macOS display top
+    )
+    r, g, b, a = 0.0, 0.0, 0.0, 0.0
+    for dy, (lr, lg, lb), la in layers:
+        ly = cy + dy
+        if _in_diamond(x, y, cx, ly, rx, ry):
+            # Gradiente horizontal/vertical sutil para efeito vidro
+            t = max(0.0, min(1.0, ((x - (cx - rx)) / (2.0 * rx)) * 0.65 + ((y - (ly - ry)) / (2.0 * ry)) * 0.35))
+            if dy < 0:
+                cr = 100.0 * (1.0 - t) + 10.0 * t
+                cg = 210.0 * (1.0 - t) + 132.0 * t
+                cb = 255.0
+                # Reflexo especular superior
+                if _in_diamond(x, y, cx, ly - 1.0 * scale, rx * 0.66, ry * 0.66):
+                    cr = cr * 0.78 + 255.0 * 0.22
+                    cg = cg * 0.78 + 255.0 * 0.22
+                    cb = cb * 0.78 + 255.0 * 0.22
+            elif dy < 10 * scale:
+                cr = 48.0 * (1.0 - t) + 10.0 * t
+                cg = 185.0 * (1.0 - t) + 132.0 * t
+                cb = 240.0 * (1.0 - t) + 255.0 * t
+            else:
+                cr = float(lr) * (1.0 - t) + 10.0 * t
+                cg = float(lg) * (1.0 - t) + 132.0 * t
+                cb = float(lb) * (1.0 - t) + 255.0 * t
+            out_a = la + a * (1.0 - la)
+            if out_a > 0:
+                r = (cr * la + r * a * (1.0 - la)) / out_a
+                g = (cg * la + g * a * (1.0 - la)) / out_a
+                b = (cb * la + b * a * (1.0 - la)) / out_a
+                a = out_a
+    return (int(round(r)), int(round(g)), int(round(b)), int(round(a * 255.0)))
+
+
+def _blend_over(bg: tuple[int, int, int, int], fg: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    fa = fg[3] / 255.0
+    if fa <= 0:
+        return bg
+    ba = bg[3] / 255.0
+    oa = fa + ba * (1.0 - fa)
+    if oa <= 0:
+        return (0, 0, 0, 0)
+    r = (fg[0] * fa + bg[0] * ba * (1.0 - fa)) / oa
+    g = (fg[1] * fa + bg[1] * ba * (1.0 - fa)) / oa
+    b = (fg[2] * fa + bg[2] * ba * (1.0 - fa)) / oa
+    return (int(round(r)), int(round(g)), int(round(b)), int(round(oa * 255.0)))
+
+
 def banner_px(x: int, y: int, w: int, h: int) -> tuple[int, int, int, int]:
-    # Linha fina menta -> ambar na base do banner
+    # Linha fina azul -> menta na base do banner
     if y >= h - 3:
         t = x / max(1, w - 1)
-        r = int(134 + (240 - 134) * t)
-        g = int(239 + (169 - 239) * t)
-        b = int(172 + (76 - 172) * t)
+        r = int(10 + (48 - 10) * t)
+        g = int(132 + (209 - 132) * t)
+        b = int(255 + (88 - 255) * t)
         return (r, g, b, 255)
-
-    # Logo cruz ReimsBox (#e9f59d) a esquerda
-    if inside_rounded_rect(x, y, 42, 14, 54, 58, 3) or inside_rounded_rect(x, y, 26, 30, 70, 42, 3):
-        return (233, 245, 157, 255)
-
-    # Acentos geometricos sutis a direita
-    if inside_rounded_rect(x, y, w - 98, 28, w - 62, 44, 8):
-        return (134, 239, 172, 46)
-    if inside_rounded_rect(x, y, w - 52, 28, w - 28, 44, 8):
-        return (240, 169, 76, 62)
 
     nx = x / max(1, w - 1)
     glow = max(0.0, 1.0 - abs(nx - 0.06) / 0.35) ** 2.4
-    r = int(min(255, 20 + glow * 16))
-    g = int(min(255, 21 + glow * 20))
-    b = int(min(255, 24 + glow * 8))
-    return (r, g, b, 255)
+    bg = (int(min(255, 14 + glow * 8)), int(min(255, 18 + glow * 22)), int(min(255, 28 + glow * 34)), 255)
+
+    # Acentos geometricos sutis a direita
+    if inside_rounded_rect(x, y, w - 98, 28, w - 62, 44, 8):
+        bg = _blend_over(bg, (100, 210, 255, 48))
+    if inside_rounded_rect(x, y, w - 52, 28, w - 28, 44, 8):
+        bg = _blend_over(bg, (48, 209, 88, 60))
+
+    # Logo Cubo de Vidro ReimsBox a esquerda
+    cube = _sample_glass_cube(float(x), float(y), 48.0, 36.0, 0.72)
+    if cube[3] > 0:
+        return _blend_over(bg, cube)
+    return bg
 
 
 def logo_px(x: int, y: int, w: int, h: int) -> tuple[int, int, int, int]:
-    # Icone 128x128 transparente com a cruz ReimsBox (#e9f59d) para Plymouth
-    if inside_rounded_rect(x, y, 50, 18, 78, 110, 8) or inside_rounded_rect(x, y, 18, 50, 110, 78, 8):
-        return (233, 245, 157, 255)
-    return (0, 0, 0, 0)
+    # Icone transparente com o Cubo de Vidro em Camadas (2x2 supersampling)
+    scale = (min(w, h) / 100.0) * 1.18
+    cx, cy = w / 2.0, h / 2.0
+    sr = sg = sb = sa = 0.0
+    for ox in (-0.25, 0.25):
+        for oy in (-0.25, 0.25):
+            r, g, b, a = _sample_glass_cube(x + ox, y + oy, cx, cy, scale)
+            af = a / 255.0
+            sr += r * af
+            sg += g * af
+            sb += b * af
+            sa += af
+    sa /= 4.0
+    if sa <= 0:
+        return (0, 0, 0, 0)
+    return (int(round(sr / (4.0 * sa))), int(round(sg / (4.0 * sa))), int(round(sb / (4.0 * sa))), int(round(sa * 255.0)))
 
 
 def main() -> None:

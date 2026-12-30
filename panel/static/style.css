@@ -121,13 +121,12 @@ code { overflow-wrap: anywhere; word-break: break-word; font-family: "SF Mono", 
   border-radius: 11px;
   display: grid;
   place-items: center;
-  background: linear-gradient(165deg, rgba(64, 156, 255, .95), rgba(0, 102, 224, .88));
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, .32);
-  box-shadow: 0 4px 16px rgba(10, 132, 255, .42), inset 0 1px 0 rgba(255, 255, 255, .45);
+  background: linear-gradient(155deg, rgba(255, 255, 255, .14), rgba(16, 22, 34, .84));
+  border: 1px solid rgba(255, 255, 255, .24);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .28);
   flex-shrink: 0;
 }
-.logo svg { width: 19px; height: 19px; }
+.logo svg { width: 24px; height: 24px; }
 .nav-list {
   display: flex;
   flex-direction: column;
