@@ -30,7 +30,7 @@ struct BatteryResponse: Decodable {
     let host_model: String?
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var timer: Timer?
     private var baseURL: String = "http://10.0.2.2:8088"
@@ -38,6 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var brightnessLabel: NSTextField?
     private var brightnessTimer: Timer?
     private var pendingBrightness: Int?
+    private var isMenuOpen = false
+    private let postQueue = DispatchQueue(label: "local.reimsbox.battery.post")
+    private var sendingBrightness = false
+    private var queuedBrightness: Int?
+    private let stateLock = NSLock()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -158,7 +163,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.hideStatusItem()
             return
         }
+        if self.isMenuOpen {
+            if let btn = self.statusItem?.button {
+                btn.title = " \(decoded.battery.pct ?? 0)%"
+            }
+            return
+        }
         self.renderBattery(decoded)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isMenuOpen = false
     }
 
     private func fetchViaCurl(_ urlStr: String) -> Data? {
@@ -232,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
+        menu.delegate = self
         let title = (res.host_model?.isEmpty == false) ? "Bateria · \(res.host_model!)" : "Bateria do Host"
         menu.addItem(disabledItem(title))
         menu.addItem(disabledItem("Nível: \(pct)% (\(statusPT))"))
@@ -339,45 +359,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         brightnessLabel?.stringValue = "\(pct)%"
         pendingBrightness = pct
         brightnessTimer?.invalidate()
-        brightnessTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self] _ in
+        // RunLoop.Mode.common garante disparo mesmo durante arraste com NSMenu aberto (.eventTracking)
+        let t = Timer(timeInterval: 0.08, repeats: false) { [weak self] _ in
             guard let self = self, let val = self.pendingBrightness else { return }
             self.pendingBrightness = nil
-            self.postJSON("/api/brightness", payload: ["pct": val], refreshAfter: false)
+            self.enqueueBrightness(val)
+        }
+        brightnessTimer = t
+        RunLoop.main.add(t, forMode: .common)
+    }
+
+    private func enqueueBrightness(_ pct: Int) {
+        stateLock.lock()
+        queuedBrightness = pct
+        let shouldStart = !sendingBrightness
+        if shouldStart { sendingBrightness = true }
+        stateLock.unlock()
+        guard shouldStart else { return }
+        postQueue.async { [weak self] in
+            guard let self = self else { return }
+            while true {
+                self.stateLock.lock()
+                let nextVal = self.queuedBrightness
+                self.queuedBrightness = nil
+                if nextVal == nil {
+                    self.sendingBrightness = false
+                    self.stateLock.unlock()
+                    return
+                }
+                self.stateLock.unlock()
+                if let val = nextVal {
+                    self.postViaCurl("/api/brightness", payload: ["pct": val], timeout: "2")
+                }
+            }
         }
     }
 
-    private func postJSON(_ path: String, payload: [String: Any], refreshAfter: Bool = true) {
+    @discardableResult
+    private func postViaCurl(_ path: String, payload: [String: Any], timeout: String = "4") -> Bool {
         let targetURL = "\(baseURL)\(path)"
-        guard let url = URL(string: targetURL),
-              let body = try? JSONSerialization.data(withJSONObject: payload),
-              let jsonStr = String(data: body, encoding: .utf8) else { return }
-        var req = URLRequest(url: url, timeoutInterval: 5.0)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = body
-        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+        guard let body = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonStr = String(data: body, encoding: .utf8) else { return false }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        task.arguments = ["-fsS", "-m", timeout, "-X", "POST", "-H", "Content-Type: application/json", "-d", jsonStr, targetURL]
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        guard (try? task.run()) != nil else { return false }
+        task.waitUntilExit()
+        return task.terminationStatus == 0
+    }
+
+    private func postJSON(_ path: String, payload: [String: Any], refreshAfter: Bool = true) {
+        postQueue.async { [weak self] in
             guard let self = self else { return }
-            let ok = (err == nil && (resp as? HTTPURLResponse)?.statusCode == 200)
-            if ok {
-                if refreshAfter {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.refresh() }
-                }
-                return
-            }
-            // Fallback via /usr/bin/curl para contornar bloqueio Local Network / ATS do macOS 15+
-            DispatchQueue.global(qos: .utility).async {
-                let task = Process()
-                task.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-                task.arguments = ["-fsS", "-m", "4", "-X", "POST", "-H", "Content-Type: application/json", "-d", jsonStr, targetURL]
-                task.standardOutput = FileHandle.nullDevice
-                task.standardError = FileHandle.nullDevice
-                try? task.run()
-                task.waitUntilExit()
-                if refreshAfter {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.refresh() }
+            _ = self.postViaCurl(path, payload: payload)
+            if refreshAfter {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    self.refresh()
                 }
             }
-        }.resume()
+        }
     }
 
     @objc private func setChargeLimit(_ sender: NSMenuItem) {
