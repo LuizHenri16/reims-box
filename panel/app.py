@@ -65,6 +65,8 @@ VK_ICD_FILE = CFG_DIR / "vulkan-icd"
 DISPLAY_CFG_FILE = CFG_DIR / "display.json"
 SETUP_STATE_FILE = Path("/var/lib/reimsbox/state.json")
 SETUP_STAGES_DIR = Path("/var/lib/reimsbox/stages")
+MACOS_CHOICE_FILE = Path("/var/lib/reimsbox/macos-choice.json")
+MACOS_ONBOARD_STATE_FILE = CFG_DIR / "macos-onboarding-state.json"
 BACKLIGHT_DIR = Path("/sys/class/backlight")
 FIRSTBOOT_DONE_MARKER = Path("/var/lib/reims-book-firstboot.done")
 FIRSTBOOT_FAILED_MARKER = Path("/var/lib/reims-book-firstboot.failed")
@@ -313,6 +315,65 @@ def build_apps_catalog(host_hdr: str, bat_present: bool) -> list[dict[str, Any]]
             "download_url": "/api/apps/deskflow/install.sh",
         },
     ]
+
+
+def get_macos_onboarding() -> dict[str, Any]:
+    if not MACOS_CHOICE_FILE.is_file():
+        return {"present": False}
+    try:
+        choice = json.loads(MACOS_CHOICE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"present": False}
+    if not isinstance(choice, dict):
+        return {"present": False}
+    macos = str(choice.get("macos") or "").strip().lower()
+    if macos not in ("sequoia", "tahoe"):
+        return {"present": False}
+    vm_name = str(choice.get("vm_name") or "mac").strip() or "mac"
+    local_state: dict[str, Any] = {}
+    if MACOS_ONBOARD_STATE_FILE.is_file():
+        try:
+            loaded = json.loads(MACOS_ONBOARD_STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                local_state = loaded
+        except (OSError, ValueError):
+            local_state = {}
+    vm_dir = VMS_DIR / vm_name
+    vm_exists = (vm_dir / "vm.toml").is_file()
+    disk_file = vm_dir / "disk.qcow2"
+    disk_bytes = disk_file.stat().st_size if disk_file.is_file() else 0
+    dismissed = bool(local_state.get("dismissed", False))
+    status = "dismissed" if dismissed else str(local_state.get("status") or ("created" if vm_exists else choice.get("status") or "pending"))
+    if not dismissed and vm_exists and status in ("pending", "creating"):
+        status = "created"
+    return {
+        "present": True,
+        "macos": macos,
+        "vm_name": vm_name,
+        "cpus": int(choice.get("cpus") or 4),
+        "ram_gb": int(choice.get("ram_gb") or 8),
+        "disk_gb": int(choice.get("disk_gb") or 64),
+        "auto_create": bool(choice.get("auto_create", False)),
+        "status": status,
+        "dismissed": dismissed,
+        "vm_exists": vm_exists,
+        "disk_used_gb": round(disk_bytes / (1024**3), 2),
+        "reims_available": bool(shutil.which("reims-ctl", path=ENV["PATH"])),
+    }
+
+
+def _save_macos_onboarding_state(updates: dict[str, Any]) -> None:
+    CFG_DIR.mkdir(parents=True, exist_ok=True)
+    cur: dict[str, Any] = {}
+    if MACOS_ONBOARD_STATE_FILE.is_file():
+        try:
+            loaded = json.loads(MACOS_ONBOARD_STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cur = loaded
+        except (OSError, ValueError):
+            cur = {}
+    cur.update(updates)
+    MACOS_ONBOARD_STATE_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def get_setup_state() -> dict[str, Any]:
@@ -3145,6 +3206,10 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json(get_security_status())
             return
 
+        if path == "/api/onboarding/macos":
+            self.send_json(get_macos_onboarding())
+            return
+
         if path == "/api/telemetry":
             self.send_json(host_telemetry.get_full_telemetry(path_env=ENV["PATH"], gpu_fallback_name=get_gpu_name()))
             return
@@ -3758,6 +3823,61 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                 self.send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
             self.send_json({"ok": True, "message": f"Backup removido: {archive.name}"})
+            return
+
+        if path == "/api/onboarding/macos/start":
+            info = get_macos_onboarding()
+            if not info.get("present"):
+                self.send_json({"error": "Nenhuma escolha de macOS pendente."}, status=HTTPStatus.NOT_FOUND)
+                return
+            if info["vm_exists"]:
+                _save_macos_onboarding_state({"status": "created"})
+                self.send_json({"ok": True, "message": f"VM '{info['vm_name']}' já existe!", "onboarding": get_macos_onboarding()})
+                return
+            reims_bin = shutil.which("reims-ctl", path=ENV["PATH"])
+            if not reims_bin:
+                self.send_json({"error": "reims-ctl ainda não está instalado."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            ok, msg = start_background_task(
+                f"Auto-macOS: criar {info['vm_name']} ({info['macos']})",
+                [
+                    reims_bin,
+                    "create",
+                    info["vm_name"],
+                    "--macos",
+                    info["macos"],
+                    "--cpus",
+                    str(info["cpus"]),
+                    "--memory",
+                    f"{info['ram_gb']}G",
+                    "--disk-size",
+                    f"{info['disk_gb']}G",
+                ],
+            )
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                return
+            _save_macos_onboarding_state({"status": "creating", "started_at": int(time.time())})
+            self.send_json({"ok": True, "message": f"Criando VM '{info['vm_name']}' ({info['macos']}) automaticamente...", "onboarding": get_macos_onboarding()})
+            return
+
+        if path == "/api/onboarding/macos/launch":
+            info = get_macos_onboarding()
+            if not info.get("present") or not info.get("vm_exists"):
+                self.send_json({"error": "VM ainda não criada."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            launch_script = str(Path(__file__).resolve().parent.parent / "scripts" / "launch-vm.sh")
+            ok, msg = start_background_task(f"Iniciar {info['vm_name']} (Recovery)", ["bash", launch_script, info["vm_name"]])
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                return
+            _save_macos_onboarding_state({"status": "launched"})
+            self.send_json({"ok": True, "message": f"Iniciando '{info['vm_name']}' no macOS Recovery!"})
+            return
+
+        if path == "/api/onboarding/macos/dismiss":
+            _save_macos_onboarding_state({"dismissed": True, "status": "dismissed"})
+            self.send_json({"ok": True})
             return
 
         if path == "/api/brightness":

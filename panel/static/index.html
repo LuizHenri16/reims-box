@@ -125,6 +125,27 @@
 
       <!-- VISAO GERAL -->
       <section id="tab-overview" class="section active">
+        <div id="autoMacosCard" class="card" style="display:none;margin-bottom:16px;border-color:rgba(48,209,88,.38)">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title" id="autoMacTitle">Assistente Auto-macOS</h2>
+              <p class="card-sub" id="autoMacSub">Preparando sua VM escolhida no instalador</p>
+            </div>
+            <span class="status-pill ok" id="autoMacPill"><span class="dot"></span><span id="autoMacBadge">Pendente</span></span>
+          </div>
+          <div id="autoMacChecklist" class="note" style="display:none;margin-bottom:12px;font-size:.82rem;line-height:1.55">
+            <strong>Passos rápidos dentro do macOS Recovery:</strong><br>
+            1. Abra <em>Utilitário de Disco</em> &rarr; selecione o disco virtual QEMU/NVMe &rarr; <strong>Apagar</strong> como <code>APFS</code>.<br>
+            2. Feche e escolha <strong>Reinstalar macOS</strong>.<br>
+            3. Quando concluir e entrar na área de trabalho, clique em <strong>Ejetar instalador</strong> abaixo.
+          </div>
+          <div class="btn-row" style="flex-wrap:wrap;gap:8px">
+            <button class="btn primary sm" id="autoMacStartBtn" style="display:none" onclick="withLoading(this, startAutoMacos)">Criar VM agora</button>
+            <button class="btn primary sm" id="autoMacLaunchBtn" style="display:none" onclick="withLoading(this, launchAutoMacos)">Iniciar no Recovery</button>
+            <button class="btn sm" id="autoMacEjectBtn" style="display:none" onclick="withLoading(this, ejectAutoMacos)">Ejetar instalador</button>
+            <button class="btn sm" onclick="dismissAutoMacos()">Dispensar</button>
+          </div>
+        </div>
         <div id="onboardingCard" class="card" style="display:none;margin-bottom:16px;border-color:rgba(233,245,157,.35)">
           <div class="card-head">
             <div>

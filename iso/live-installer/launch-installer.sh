@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Inicia o Instalador Visual ReimsBox em fullscreen (Sway + WebKitGTK kiosk)
+# na ISO Live Debian 13.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export REIMS_INSTALLER_PORT="${REIMS_INSTALLER_PORT:-8099}"
+export REIMS_INSTALLER_BIND="127.0.0.1"
+export XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-br}"
+export XKB_DEFAULT_MODEL="${XKB_DEFAULT_MODEL:-abnt2}"
+export WLR_RENDERER_ALLOW_SOFTWARE=1
+
+python3 "${SCRIPT_DIR}/server.py" >/tmp/reims-installer.log 2>&1 &
+SRV_PID=$!
+cleanup() { kill "${SRV_PID}" 2>/dev/null || true; }
+trap cleanup EXIT
+
+for _ in $(seq 1 30); do
+  if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${REIMS_INSTALLER_PORT}/api/system', timeout=1)" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.2
+done
+
+KIOSK_URL="http://127.0.0.1:${REIMS_INSTALLER_PORT}"
+KIOSK_SCRIPT="$(cd "${SCRIPT_DIR}/../.." && pwd)/scripts/panel-kiosk.py"
+
+if command -v sway >/dev/null 2>&1 && [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+  TMP_CFG="$(mktemp)"
+  cat > "${TMP_CFG}" <<EOF
+default_border none
+default_floating_border none
+input type:keyboard {
+  xkb_layout ${XKB_DEFAULT_LAYOUT}
+  xkb_model ${XKB_DEFAULT_MODEL}
+}
+input type:touchpad {
+  tap enabled
+  natural_scroll enabled
+}
+exec sh -c 'REIMS_PANEL_URL="${KIOSK_URL}" python3 "${KIOSK_SCRIPT}"; swaymsg exit'
+EOF
+  sway --unsupported-gpu -c "${TMP_CFG}" || sway -c "${TMP_CFG}"
+  rm -f "${TMP_CFG}"
+else
+  REIMS_PANEL_URL="${KIOSK_URL}" python3 "${KIOSK_SCRIPT}"
+fi

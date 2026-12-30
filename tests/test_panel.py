@@ -12,9 +12,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "panel"))
+sys.path.insert(0, str(ROOT / "iso" / "live-installer"))
 
 import app  # noqa: E402
 import backup as vm_backup  # noqa: E402
+import disk_planner  # noqa: E402
+import installer_exec  # noqa: E402
 import security as panel_security  # noqa: E402
 import telemetry as host_telemetry  # noqa: E402
 
@@ -902,6 +905,165 @@ class TestSecurityModule(unittest.TestCase):
             self.assertTrue(key_p.is_file())
             ctx = panel_security.build_ssl_context(cert_p, key_p)
             self.assertIsNotNone(ctx)
+
+
+class TestLiveVisualInstaller(unittest.TestCase):
+    def _sample_disks(self) -> list[dict[str, object]]:
+        gib = 1024**3
+        lsblk = json.dumps(
+            {
+                "blockdevices": [
+                    {
+                        "name": "nvme0n1",
+                        "path": "/dev/nvme0n1",
+                        "size": 512 * gib,
+                        "type": "disk",
+                        "model": "Samsung 980",
+                        "tran": "nvme",
+                        "rm": False,
+                        "children": [
+                            {
+                                "name": "nvme0n1p1",
+                                "path": "/dev/nvme0n1p1",
+                                "size": 512 * 1024 * 1024,
+                                "type": "part",
+                                "fstype": "vfat",
+                                "parttype": disk_planner.ESP_GUID,
+                                "partlabel": "EFI system partition",
+                            },
+                            {
+                                "name": "nvme0n1p2",
+                                "path": "/dev/nvme0n1p2",
+                                "size": 300 * gib,
+                                "type": "part",
+                                "fstype": "ntfs",
+                                "label": "Windows",
+                            },
+                        ],
+                    },
+                    {
+                        "name": "sda",
+                        "path": "/dev/sda",
+                        "size": 256 * gib,
+                        "type": "disk",
+                        "model": "Empty SSD",
+                        "tran": "sata",
+                        "rm": False,
+                        "children": [],
+                    },
+                    {
+                        "name": "loop0",
+                        "path": "/dev/loop0",
+                        "size": 20 * gib,
+                        "type": "disk",
+                    },
+                ]
+            }
+        )
+        parted_nvme = "\n".join(
+            [
+                "BYT;",
+                f"/dev/nvme0n1:{512 * gib}B:nvme:512:512:gpt:Samsung 980:;",
+                f"1:{1024**2}B:{513 * 1024**2}B:{512 * 1024**2}B:fat32:EFI system partition:boot, esp;",
+                f"2:{513 * 1024**2}B:{301 * gib}B:{300 * gib}B:ntfs:Basic data partition:msftdata;",
+                f"1:{301 * gib}B:{511 * gib}B:{210 * gib}B:free;",
+            ]
+        )
+        return disk_planner.parse_lsblk_disks(lsblk, parted_free_by_dev={"/dev/nvme0n1": parted_nvme})
+
+    def test_scan_and_free_space_dualboot_plan(self) -> None:
+        disks = self._sample_disks()
+        self.assertEqual(len(disks), 2)  # loop0 excluded
+        # Empty internal SSD comes first
+        self.assertEqual(disks[0]["name"], "sda")
+        self.assertTrue(disks[0]["is_empty"])
+        win_disk = next(d for d in disks if d["name"] == "nvme0n1")
+        self.assertTrue(win_disk["has_windows"])
+        self.assertTrue(win_disk["can_free_space"])
+        self.assertGreater(win_disk["eligible_free_gaps"][0]["size_gb"], 200.0)
+
+        plan = disk_planner.build_install_plan(
+            disks,
+            {
+                "mode": "free_space",
+                "disk_path": "/dev/nvme0n1",
+                "account": {"username": "reims", "password": "secret", "password_confirm": "secret", "hostname": "reimsbox", "keymap": "br"},
+                "macos_choice": {"macos": "tahoe", "vm_name": "mac", "cpus": 8, "ram_gb": 12, "disk_gb": 80, "auto_create": True},
+            },
+            is_uefi=True,
+        )
+        self.assertTrue(plan["ok"])
+        self.assertEqual(plan["disk"]["efi_part"], "/dev/nvme0n1p1")
+        self.assertFalse(plan["disk"]["format_efi"])
+        self.assertTrue(plan["disk"]["format_root"])
+        self.assertEqual(plan["disk"]["root_part"], "/dev/nvme0n1p3")
+        self.assertEqual(plan["macos_choice"]["status"], "pending")
+        self.assertTrue(any("Windows detectado" in w for w in plan["warnings"]))
+
+    def test_whole_disk_safety_and_manual_efi_warning(self) -> None:
+        disks = self._sample_disks()
+        acct = {"username": "reims", "password": "secret", "password_confirm": "secret"}
+        # Non-empty disk rejected without typed confirmation
+        with self.assertRaises(ValueError):
+            disk_planner.build_install_plan(disks, {"mode": "whole_disk", "disk_path": "/dev/nvme0n1", "account": acct})
+
+        # Empty disk allowed directly
+        ok_empty = disk_planner.build_install_plan(disks, {"mode": "whole_disk", "disk_path": "/dev/sda", "account": acct})
+        self.assertEqual(ok_empty["disk"]["root_part"], "/dev/sda2")
+
+        # Manual warning when formatting Windows EFI
+        man = disk_planner.build_install_plan(
+            disks,
+            {"mode": "manual", "root_part": "/dev/nvme0n1p2", "efi_part": "/dev/nvme0n1p1", "format_efi": True, "account": acct},
+            is_uefi=True,
+        )
+        self.assertTrue(any("Windows" in w for w in man["warnings"]))
+
+    def test_recommend_macos_and_executor_dry_run_guard(self) -> None:
+        igpu_rec = disk_planner.recommend_macos_vm(12, 16, 120, "Intel Iris Xe")
+        self.assertEqual(igpu_rec["macos"], "sequoia")
+        dgpu_rec = disk_planner.recommend_macos_vm(12, 32, 250, "NVIDIA GeForce RTX 4060")
+        self.assertEqual(dgpu_rec["macos"], "tahoe")
+
+        disks = self._sample_disks()
+        plan = disk_planner.build_install_plan(
+            disks,
+            {"mode": "whole_disk", "disk_path": "/dev/sda", "account": {"username": "reims", "password": "secret", "password_confirm": "secret"}},
+        )
+        stages: list[str] = []
+        installer_exec.execute_install_plan(plan, ROOT, lambda st, pct, _msg: stages.append(st) if st else None, dry_run=True)
+        self.assertIn("Concluído", stages)
+
+        # Real install blocked outside /run/live/medium
+        with patch.dict("os.environ", {"REIMS_ALLOW_REAL_INSTALL": "0"}):
+            with patch.object(Path, "exists", return_value=False):
+                with self.assertRaises(RuntimeError):
+                    installer_exec.execute_install_plan(plan, ROOT, lambda *_a: None, dry_run=False)
+
+    def test_panel_macos_onboarding_state(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            choice_f = root / "macos-choice.json"
+            state_f = root / "onboarding.json"
+            vms_d = root / "vms"
+            choice_f.write_text(
+                json.dumps({"macos": "sequoia", "vm_name": "mac", "cpus": 6, "ram_gb": 10, "disk_gb": 80, "auto_create": True, "status": "pending"}),
+                encoding="utf-8",
+            )
+            with (
+                patch.object(app, "MACOS_CHOICE_FILE", choice_f),
+                patch.object(app, "MACOS_ONBOARD_STATE_FILE", state_f),
+                patch.object(app, "VMS_DIR", vms_d),
+            ):
+                info = app.get_macos_onboarding()
+                self.assertTrue(info["present"])
+                self.assertEqual(info["status"], "pending")
+                self.assertFalse(info["vm_exists"])
+                (vms_d / "mac").mkdir(parents=True)
+                (vms_d / "mac" / "vm.toml").write_text('name = "mac"\n', encoding="utf-8")
+                self.assertEqual(app.get_macos_onboarding()["status"], "created")
+                app._save_macos_onboarding_state({"dismissed": True})
+                self.assertEqual(app.get_macos_onboarding()["status"], "dismissed")
 
 
 if __name__ == "__main__":
