@@ -158,7 +158,7 @@ if echo "${GPU_LINES}" | grep -qi 'nvidia'; then
 fi
 
 echo "==> [5/7] Configurando grupos, linger, ACPI silencioso, Sway e CLI 'reimsbox'..."
-for grp in kvm render video seat audio; do
+for grp in kvm render video seat audio input; do
   if getent group "${grp}" >/dev/null 2>&1; then
     sudo usermod -aG "${grp}" "${TARGET_USER}"
   fi

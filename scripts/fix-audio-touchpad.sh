@@ -24,10 +24,12 @@ sudo apt-get install -y \
   sway \
   swayidle
 
-echo "==> [2/4] Adicionando usuario '${USER}' ao grupo 'audio'..."
-if getent group audio >/dev/null 2>&1; then
-  sudo usermod -aG audio "${USER}"
-fi
+echo "==> [2/4] Adicionando usuario '${USER}' aos grupos 'audio' e 'input' (gestos multitouch)..."
+for grp in audio input; do
+  if getent group "${grp}" >/dev/null 2>&1; then
+    sudo usermod -aG "${grp}" "${USER}"
+  fi
+done
 
 echo "==> [3/4] Detectando resolucao da tela e configurando Sway (tap-to-click + tela cheia)..."
 if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
