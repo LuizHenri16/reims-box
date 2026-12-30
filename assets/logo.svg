@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="ReimsBox">
+  <defs>
+    <linearGradient id="rbBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1a2438"/>
+      <stop offset="100%" stop-color="#0b111c"/>
+    </linearGradient>
+    <linearGradient id="rbTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#64d2ff"/>
+      <stop offset="100%" stop-color="#0a84ff"/>
+    </linearGradient>
+    <linearGradient id="rbBase" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#30d158"/>
+      <stop offset="100%" stop-color="#0a84ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="url(#rbBg)" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2"/>
+  <path d="M64 68 L102 86 L64 104 L26 86 Z" fill="url(#rbBase)" opacity="0.58"/>
+  <path d="M64 48 L102 66 L64 84 L26 66 Z" fill="url(#rbTop)" opacity="0.78"/>
+  <path d="M64 22 L102 40 L64 58 L26 40 Z" fill="url(#rbTop)" stroke="#e8f4ff" stroke-opacity="0.6" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M64 27 L90 39.5 L64 52 L38 39.5 Z" fill="#ffffff" opacity="0.22"/>
+</svg>

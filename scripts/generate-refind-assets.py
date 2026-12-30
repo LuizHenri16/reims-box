@@ -76,14 +76,75 @@ def icon_card_base(x: int, y: int, w: int, h: int, accent: tuple[int, int, int])
     return None
 
 
+def _in_diamond(x: float, y: float, cx: float, cy: float, rx: float, ry: float) -> bool:
+    return (abs(x - cx) / rx + abs(y - cy) / ry) <= 1.0
+
+
+def _sample_glass_cube(x: float, y: float, cx: float, cy: float, scale: float) -> tuple[int, int, int, int]:
+    rx = 34.0 * scale
+    ry = 16.0 * scale
+    layers = (
+        (22.0 * scale, (48, 209, 88), 0.58),
+        (4.0 * scale, (10, 132, 255), 0.80),
+        (-20.0 * scale, (100, 210, 255), 1.0),
+    )
+    r, g, b, a = 0.0, 0.0, 0.0, 0.0
+    for dy, (lr, lg, lb), la in layers:
+        ly = cy + dy
+        if _in_diamond(x, y, cx, ly, rx, ry):
+            t = max(0.0, min(1.0, ((x - (cx - rx)) / (2.0 * rx)) * 0.65 + ((y - (ly - ry)) / (2.0 * ry)) * 0.35))
+            if dy < 0:
+                cr = 100.0 * (1.0 - t) + 10.0 * t
+                cg = 210.0 * (1.0 - t) + 132.0 * t
+                cb = 255.0
+                if _in_diamond(x, y, cx, ly - 1.0 * scale, rx * 0.66, ry * 0.66):
+                    cr = cr * 0.78 + 255.0 * 0.22
+                    cg = cg * 0.78 + 255.0 * 0.22
+                    cb = cb * 0.78 + 255.0 * 0.22
+            elif dy < 10 * scale:
+                cr = 48.0 * (1.0 - t) + 10.0 * t
+                cg = 185.0 * (1.0 - t) + 132.0 * t
+                cb = 240.0 * (1.0 - t) + 255.0 * t
+            else:
+                cr = float(lr) * (1.0 - t) + 10.0 * t
+                cg = float(lg) * (1.0 - t) + 132.0 * t
+                cb = float(lb) * (1.0 - t) + 255.0 * t
+            out_a = la + a * (1.0 - la)
+            if out_a > 0:
+                r = (cr * la + r * a * (1.0 - la)) / out_a
+                g = (cg * la + g * a * (1.0 - la)) / out_a
+                b = (cb * la + b * a * (1.0 - la)) / out_a
+                a = out_a
+    return (int(round(r)), int(round(g)), int(round(b)), int(round(a * 255.0)))
+
+
 def reimsbox_icon_px(x: int, y: int, w: int, h: int) -> tuple[int, int, int, int]:
-    base = icon_card_base(x, y, w, h, (134, 239, 172))
+    base = icon_card_base(x, y, w, h, (100, 210, 255))
     if base is not None:
         return base
-    # Cruz caracteristica do ReimsBox (#e9f59d)
-    if in_rrect(x, y, 54, 30, 74, 98, 6) or in_rrect(x, y, 30, 54, 98, 74, 6):
-        return (233, 245, 157, 255)
-    return (30, 31, 34, 255)
+    bg = (16, 23, 36)
+    cx, cy = w / 2.0, h / 2.0
+    sr = sg = sb = sa = 0.0
+    for ox in (-0.25, 0.25):
+        for oy in (-0.25, 0.25):
+            r, g, b, a = _sample_glass_cube(x + ox, y + oy, cx, cy, 0.96)
+            af = a / 255.0
+            sr += r * af
+            sg += g * af
+            sb += b * af
+            sa += af
+    sa /= 4.0
+    if sa <= 0:
+        return (bg[0], bg[1], bg[2], 255)
+    fr = sr / (4.0 * sa)
+    fg = sg / (4.0 * sa)
+    fb = sb / (4.0 * sa)
+    return (
+        int(round(fr * sa + bg[0] * (1.0 - sa))),
+        int(round(fg * sa + bg[1] * (1.0 - sa))),
+        int(round(fb * sa + bg[2] * (1.0 - sa))),
+        255,
+    )
 
 
 def windows_icon_px(x: int, y: int, w: int, h: int) -> tuple[int, int, int, int]:

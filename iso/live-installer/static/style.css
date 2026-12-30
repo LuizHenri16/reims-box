@@ -57,9 +57,9 @@ body {
 .logo {
   width: 42px; height: 42px; border-radius: 13px;
   display: grid; place-items: center;
-  background: rgba(233,245,157,.16);
-  color: var(--lime);
-  border: 1px solid rgba(233,245,157,.35);
+  background: linear-gradient(155deg, rgba(255,255,255,.14), rgba(16,22,34,.84));
+  border: 1px solid rgba(255,255,255,.24);
+  box-shadow: 0 6px 18px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.28);
 }
 h1 { margin: 0; font-size: 1.25rem; }
 h2 { margin: 0 0 6px; font-size: 1.32rem; }
