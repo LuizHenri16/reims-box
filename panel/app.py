@@ -25,7 +25,9 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.error import URLError
 from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
 
 try:
     import tomllib  # Python 3.11+ (Debian 13 traz Python 3.13)
@@ -37,6 +39,8 @@ STATE_DIR = HOME / ".local" / "state" / "reims-book"
 STATE_DIR.mkdir(parents=True, exist_ok=True)
 LOG_FILE = STATE_DIR / "last-task.log"
 VMS_DIR = HOME / ".local" / "share" / "reims-ctl" / "vms"
+REIMS_PREBUILT_DIR = HOME / "reims-ctl"
+REIMS_SRC_DIR = HOME / ".local" / "src" / "reims-vgpu"
 CFG_DIR = HOME / ".config" / "reims-book"
 AUTOSTART_FLAG = CFG_DIR / "autostart"
 AUTOSTART_VM_FILE = CFG_DIR / "autostart-vm"
@@ -2225,6 +2229,112 @@ def get_audio_info() -> dict[str, Any]:
 
 _UPDATE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
 _UPDATE_LOCK = threading.Lock()
+_REIMS_ENGINE_CACHE: dict[str, Any] = {"ts": 0.0, "remote": None}
+_REIMS_ENGINE_LOCK = threading.Lock()
+
+
+def _fetch_github_json(url: str, timeout: int = 4) -> Any:
+    req = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "ReimsBox-Panel"})
+    with urlopen(req, timeout=timeout) as resp:  # noqa: S310 (URL fixa da API do GitHub)
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def get_reims_engine_info(check_remote: bool = False, force: bool = False) -> dict[str, Any]:
+    prebuilt_bin = REIMS_PREBUILT_DIR / "bin" / "reims-ctl"
+    prebuilt_ver = REIMS_PREBUILT_DIR / "VERSION"
+    prebuilt_installed = prebuilt_bin.is_file() and prebuilt_ver.is_file()
+    channel = "stable"
+    if prebuilt_installed:
+        ch_file = REIMS_PREBUILT_DIR / "update-channel"
+        if ch_file.is_file():
+            try:
+                raw_ch = ch_file.read_text(encoding="utf-8", errors="ignore").strip().lower()
+                if raw_ch in ("stable", "nightly"):
+                    channel = raw_ch
+            except OSError:
+                pass
+
+    source_installed = (REIMS_SRC_DIR / ".git").exists()
+    source_commit = ""
+    if source_installed:
+        source_commit = run_quick(["git", "-C", str(REIMS_SRC_DIR), "rev-parse", "--short", "HEAD"], timeout=4).strip()
+        if source_commit.startswith("("):
+            source_commit = ""
+
+    reims_bin = shutil.which("reims-ctl", path=ENV["PATH"])
+    version = ""
+    if prebuilt_installed:
+        try:
+            first_line = prebuilt_ver.read_text(encoding="utf-8", errors="ignore").splitlines()[0].strip()
+            version = first_line
+        except (OSError, IndexError):
+            version = ""
+    if not version and reims_bin:
+        out = run_quick([reims_bin, "--version"], timeout=4).strip()
+        if out and not out.startswith("("):
+            version = out.splitlines()[0].strip()
+    if not version and source_commit:
+        version = source_commit
+
+    if prebuilt_installed:
+        active_mode = "prebuilt"
+    elif source_installed:
+        active_mode = "source"
+    elif reims_bin:
+        active_mode = "external"
+    else:
+        active_mode = "missing"
+
+    remote: dict[str, str] | None = None
+    now = time.time()
+    with _REIMS_ENGINE_LOCK:
+        cached = _REIMS_ENGINE_CACHE["remote"]
+        cache_fresh = cached is not None and (now - _REIMS_ENGINE_CACHE["ts"]) < 600
+        if cache_fresh and not force:
+            remote = dict(cached)
+
+    if (check_remote or force) and remote is None:
+        fetched: dict[str, str] = {"stable": "", "nightly": "", "master": ""}
+        try:
+            rel_latest = _fetch_github_json("https://api.github.com/repos/steelbrain/reims-vgpu/releases/latest")
+            if isinstance(rel_latest, dict):
+                fetched["stable"] = str(rel_latest.get("tag_name") or "")
+        except (URLError, OSError, ValueError):
+            pass
+        try:
+            rels = _fetch_github_json("https://api.github.com/repos/steelbrain/reims-vgpu/releases?per_page=8")
+            if isinstance(rels, list):
+                for item in rels:
+                    tag = str(item.get("tag_name") or "") if isinstance(item, dict) else ""
+                    if tag.startswith("nightly-"):
+                        fetched["nightly"] = tag
+                        break
+        except (URLError, OSError, ValueError):
+            pass
+        try:
+            head = _fetch_github_json("https://api.github.com/repos/steelbrain/reims-vgpu/commits/master")
+            if isinstance(head, dict) and head.get("sha"):
+                fetched["master"] = str(head["sha"])[:7]
+        except (URLError, OSError, ValueError):
+            pass
+        if any(fetched.values()):
+            with _REIMS_ENGINE_LOCK:
+                _REIMS_ENGINE_CACHE["ts"] = now
+                _REIMS_ENGINE_CACHE["remote"] = dict(fetched)
+        remote = fetched
+
+    return {
+        "installed": bool(reims_bin or prebuilt_installed or source_installed),
+        "active_mode": active_mode,
+        "version": version or "não detectada",
+        "channel": channel,
+        "prebuilt_installed": prebuilt_installed,
+        "prebuilt_dir": str(REIMS_PREBUILT_DIR),
+        "source_installed": source_installed,
+        "source_dir": str(REIMS_SRC_DIR),
+        "source_commit": source_commit,
+        "remote": remote or {"stable": "", "nightly": "", "master": ""},
+    }
 
 
 def check_reimsbox_update(force: bool = False) -> dict[str, Any]:
@@ -2417,6 +2527,12 @@ class PanelHandler(BaseHTTPRequestHandler):
         if path == "/api/system/update-check":
             force = "force=1" in parsed.query
             self.send_json(check_reimsbox_update(force=force))
+            return
+
+        if path == "/api/system/reims-engine":
+            force = "force=1" in parsed.query
+            check_remote = force or ("check=1" in parsed.query)
+            self.send_json(get_reims_engine_info(check_remote=check_remote, force=force))
             return
 
         if path == "/api/gpu-icd":
@@ -3028,7 +3144,12 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
         if path == "/api/system/update":
             upd_script = str(Path(__file__).resolve().parent.parent / "scripts" / "update.sh")
             with_reims = bool(body.get("with_reims", False))
-            cmd = ["bash", upd_script] + (["--reims"] if with_reims else [])
+            reims_mode = str(body.get("reims_mode") or "").strip().lower()
+            cmd = ["bash", upd_script]
+            if reims_mode in ("auto", "stable", "nightly", "source"):
+                cmd += ["--reims-mode", reims_mode]
+            elif with_reims:
+                cmd += ["--reims"]
             ok, msg = start_background_task(
                 "Atualizar ReimsBox",
                 cmd,
@@ -3042,6 +3163,31 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                 _UPDATE_CACHE["ts"] = 0.0
                 _UPDATE_CACHE["data"] = None
             self.send_json({"ok": True, "message": "Atualização iniciada! Reconectando em alguns segundos..."})
+            return
+
+        if path == "/api/system/reims-engine/update":
+            mode = str(body.get("mode") or "stable").strip().lower()
+            if mode not in ("stable", "nightly", "source"):
+                self.send_json({"error": "Modo inválido (use stable, nightly ou source)."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            upd_script = str(Path(__file__).resolve().parent.parent / "scripts" / "update.sh")
+            labels = {
+                "stable": "Atualizar reims-ctl (pré-compilado estável)",
+                "nightly": "Atualizar reims-ctl (pré-compilado nightly)",
+                "source": "Compilar reims-ctl no host (master)",
+            }
+            ok, msg = start_background_task(
+                labels[mode],
+                ["bash", upd_script, "--reims-only", "--reims-mode", mode],
+                restart_panel_on_ok=False,
+            )
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                return
+            with _REIMS_ENGINE_LOCK:
+                _REIMS_ENGINE_CACHE["ts"] = 0.0
+                _REIMS_ENGINE_CACHE["remote"] = None
+            self.send_json({"ok": True, "message": f"{labels[mode]} iniciado! Acompanhe na aba Logs."})
             return
 
         if path == "/api/audio/test":

@@ -403,5 +403,52 @@ eDP-1 "BOE (eDP-1)"
             self.assertIn("failed to apply configuration", msg)
 
 
+class TestReimsEngineInfo(unittest.TestCase):
+    def test_prebuilt_nightly_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pre = root / "reims-ctl"
+            (pre / "bin").mkdir(parents=True)
+            ctl = pre / "bin" / "reims-ctl"
+            ctl.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            (pre / "VERSION").write_text("2026-12-29.18e7a27\n", encoding="utf-8")
+            (pre / "update-channel").write_text("nightly\n", encoding="utf-8")
+            with (
+                patch.object(app, "REIMS_PREBUILT_DIR", pre),
+                patch.object(app, "REIMS_SRC_DIR", root / "missing-src"),
+                patch.object(app.shutil, "which", return_value=str(ctl)),
+            ):
+                info = app.get_reims_engine_info(check_remote=False)
+            self.assertTrue(info["installed"])
+            self.assertEqual(info["active_mode"], "prebuilt")
+            self.assertEqual(info["channel"], "nightly")
+            self.assertEqual(info["version"], "2026-12-29.18e7a27")
+
+    def test_source_and_missing_states(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "reims-vgpu"
+            (src / ".git").mkdir(parents=True)
+            with (
+                patch.object(app, "REIMS_PREBUILT_DIR", root / "no-pre"),
+                patch.object(app, "REIMS_SRC_DIR", src),
+                patch.object(app.shutil, "which", return_value=None),
+                patch.object(app, "run_quick", return_value="b6141d2"),
+            ):
+                info = app.get_reims_engine_info(check_remote=False)
+            self.assertTrue(info["installed"])
+            self.assertEqual(info["active_mode"], "source")
+            self.assertEqual(info["source_commit"], "b6141d2")
+
+            with (
+                patch.object(app, "REIMS_PREBUILT_DIR", root / "no-pre"),
+                patch.object(app, "REIMS_SRC_DIR", root / "no-src"),
+                patch.object(app.shutil, "which", return_value=None),
+            ):
+                missing = app.get_reims_engine_info(check_remote=False)
+            self.assertFalse(missing["installed"])
+            self.assertEqual(missing["active_mode"], "missing")
+
+
 if __name__ == "__main__":
     unittest.main()

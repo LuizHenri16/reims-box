@@ -1588,7 +1588,7 @@ async function checkUpdate(force = false) {
 }
 
 async function runReimsUpdate(withReims = false) {
-  if (withReims && !(await askConfirm('Atualizar também o reims-ctl (pode recompilar o QEMU e levar alguns minutos)?', false, 'Atualizar reims-ctl'))) return;
+  if (withReims && !(await askConfirm('Atualizar o ReimsBox e também o motor reims-ctl (modo automático)?', false, 'Atualizar reims-ctl'))) return;
   const r = await fetch('/api/system/update', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ with_reims: withReims })
@@ -1599,10 +1599,61 @@ async function runReimsUpdate(withReims = false) {
   setTimeout(() => location.reload(), 5500);
 }
 
+async function loadReimsEngine(checkRemote = false, force = false) {
+  const verEl = document.getElementById('reimsEngineVerTxt');
+  const remEl = document.getElementById('reimsEngineRemoteTxt');
+  if (!verEl || !remEl) return;
+  try {
+    const qs = force ? '?force=1' : (checkRemote ? '?check=1' : '');
+    const r = await fetch('/api/system/reims-engine' + qs);
+    if (!r.ok) return;
+    const d = await r.json();
+    const modeLbl = {
+      prebuilt: `Pré-compilado (${d.channel || 'stable'})`,
+      source: `Compilado no host${d.source_commit ? ' · ' + d.source_commit : ''}`,
+      external: 'Binário no PATH',
+      missing: 'Não instalado',
+    };
+    verEl.textContent = `${modeLbl[d.active_mode] || d.active_mode} · ${d.version || 'N/D'}`;
+    const rem = d.remote || {};
+    const parts = [];
+    if (rem.stable) parts.push(`Estável: <strong>${esc(rem.stable)}</strong>`);
+    if (rem.nightly) parts.push(`Nightly: <strong>${esc(rem.nightly)}</strong>`);
+    if (rem.master) parts.push(`Master: <strong>${esc(rem.master)}</strong>`);
+    if (parts.length) {
+      remEl.innerHTML = parts.join(' · ');
+    } else if (checkRemote || force) {
+      remEl.textContent = 'Não foi possível consultar o GitHub agora (verifique a rede).';
+    }
+    if (force && parts.length) toast('Versões do reims-vgpu atualizadas!');
+  } catch (e) {
+    verEl.textContent = 'Erro ao ler estado do reims-ctl.';
+  }
+}
+
+async function updateReimsEngine(mode) {
+  const msgs = {
+    stable: 'Baixar/atualizar o binário pré-compilado estável (weekly) do reims-ctl?',
+    nightly: 'Baixar/atualizar o binário pré-compilado nightly do reims-ctl (inclui correções mais recentes)?',
+    source: 'Clonar/atualizar ~/.local/src/reims-vgpu (master) e compilar reims-ctl + QEMU direto no host? Pode levar vários minutos e usar bastante CPU/RAM.',
+  };
+  if (!(await askConfirm(msgs[mode] || msgs.stable, false, 'Atualizar reims-ctl'))) return;
+  const r = await fetch('/api/system/reims-engine/update', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao iniciar atualização do reims-ctl', 'err');
+  toast(d.message || 'Atualização do reims-ctl iniciada!');
+  switchTab('logs');
+  refresh();
+}
+
 refresh();
 loadGpuIcds();
 loadDisplay();
 loadSetupState();
 loadVmWireless();
 checkUpdate(false);
+loadReimsEngine(false);
 startTimer();
