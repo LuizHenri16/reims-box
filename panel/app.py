@@ -1669,8 +1669,12 @@ def get_vm_wireless_info(vm: str) -> dict[str, Any]:
         if tomllib is not None:
             try:
                 parsed = tomllib.loads(raw_cfg)
-                net = parsed.get("network") if isinstance(parsed.get("network"), dict) else {}
-                enabled = bool(net.get("wireless", False))
+                # No reims-ctl (vm.rs), `wireless = true` fica na raiz do vm.toml
+                if "wireless" in parsed:
+                    enabled = bool(parsed.get("wireless", False))
+                else:
+                    net = parsed.get("network") if isinstance(parsed.get("network"), dict) else {}
+                    enabled = bool(net.get("wireless", False))
             except Exception:
                 pass
         else:
@@ -2269,7 +2273,14 @@ def get_wifi_info(rescan: bool = False) -> dict[str, Any]:
             "available": True,
             "active_ssid": "",
             "networks": [],
-            "error": "Wi-Fi não gerenciado pelo NetworkManager (em uso por /etc/network/interfaces).",
+            "error": "Wi-Fi não gerenciado pelo NetworkManager (em uso por /etc/network/interfaces). Rode: bash ~/reims-book/scripts/enable-wifi-nm.sh --yes",
+        }
+    if wifi_devs and all("unavailable" in st.lower() or "indispon" in st.lower() or "não disponível" in st.lower() for _, st in wifi_devs):
+        return {
+            "available": True,
+            "active_ssid": "",
+            "networks": [],
+            "error": "Wi-Fi indisponível no NetworkManager (provável conflito com wpa_supplicant do ifupdown ou rfkill). Rode: bash ~/reims-book/scripts/enable-wifi-nm.sh --yes",
         }
 
     scan_err = ""

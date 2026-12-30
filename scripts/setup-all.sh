@@ -134,14 +134,25 @@ if [[ -x "${SCRIPT_DIR}/enable-laptop-controls.sh" ]]; then
   run_step "Controles termicos e bateria (DMI)" "${SCRIPT_DIR}/enable-laptop-controls.sh"
 fi
 
-# 5. Wi-Fi / NetworkManager (evita 'unmanaged' e libera busca de redes no painel)
+# 5. Wi-Fi / NetworkManager (evita 'unmanaged'/'unavailable' e libera busca de redes no painel)
 if [[ "${SKIP_WIFI}" -eq 0 && -x "${SCRIPT_DIR}/enable-wifi-nm.sh" ]]; then
-  if [[ -e /etc/network/interfaces ]] && sudo grep -qE '^\s*(allow-hotplug|auto|iface)\s+wl' /etc/network/interfaces 2>/dev/null; then
+  if sudo grep -rqE '^\s*(allow-hotplug|auto|iface)\s+wl' /etc/network/interfaces /etc/network/interfaces.d 2>/dev/null; then
     run_step "Migracao Wi-Fi para NetworkManager" "${SCRIPT_DIR}/enable-wifi-nm.sh" --yes
   else
     ensure_nm_perms() {
       if getent group netdev >/dev/null 2>&1; then
         sudo usermod -aG netdev "${USER}" 2>/dev/null || true
+      fi
+      if [[ -d /etc/polkit-1/rules.d ]]; then
+        sudo tee /etc/polkit-1/rules.d/50-reimsbox-networkmanager.rules >/dev/null <<'EOF'
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
+        subject.isInGroup("netdev")) {
+        return polkit.Result.YES;
+    }
+});
+EOF
+        sudo chmod 0644 /etc/polkit-1/rules.d/50-reimsbox-networkmanager.rules
       fi
       sudo systemctl enable --now NetworkManager >/dev/null 2>&1 || true
     }
