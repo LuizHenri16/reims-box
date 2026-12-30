@@ -1,4 +1,5 @@
 let curStep = 1;
+let maxUnlockedStep = 1;
 let sysInfo = null;
 let disks = [];
 let selectedMode = 'free_space';
@@ -11,6 +12,11 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
+}
+
+function hideSplash() {
+  const sp = document.getElementById('splashScreen');
+  if (sp) sp.classList.add('hidden');
 }
 
 function setFontScale(scale) {
@@ -29,30 +35,110 @@ function showErr(msg) {
   el.style.display = 'block';
 }
 
+function openPoweroffModal() {
+  document.getElementById('powerModal').classList.add('open');
+}
+
+function closePoweroffModal() {
+  document.getElementById('powerModal').classList.remove('open');
+}
+
+async function doPoweroff() {
+  closePoweroffModal();
+  const r = await fetch('/api/poweroff', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const d = await r.json();
+  showErr(d.message || 'Desligando...');
+}
+
+function validateStep(step) {
+  if (step === 1) {
+    const isOnline = Boolean(sysInfo && sysInfo.online);
+    const offlineOk = Boolean(document.getElementById('offlineOkChk')?.checked);
+    const isDryRun = Boolean(sysInfo && sysInfo.dry_run);
+    if (!isOnline && !offlineOk && !isDryRun) {
+      return 'Conecte a uma rede Wi-Fi/cabo ou marque "Continuar sem internet agora (modo offline)".';
+    }
+    return '';
+  }
+  if (step === 2) {
+    if (!disks.length) {
+      if (sysInfo && sysInfo.dry_run) return '';
+      return 'Nenhum disco disponível foi detectado.';
+    }
+    const disk = disks.find(d => d.path === selectedDiskPath);
+    if (!disk) return 'Selecione um disco para instalar.';
+    if (selectedMode === 'free_space') {
+      if (!disk.can_free_space || selectedGapStart === null) {
+        return 'Este disco não tem espaço não alocado (>= 30 GB). Escolha outro disco ou modo.';
+      }
+    } else if (selectedMode === 'whole_disk') {
+      if (!disk.is_empty) {
+        const chk = Boolean(document.getElementById('wipeChk')?.checked);
+        const typed = (document.getElementById('wipeNameInp')?.value || '').trim();
+        if (!chk) return 'Marque a confirmação de apagamento do disco.';
+        if (typed !== disk.name) return `Digite exatamente "${disk.name}" para confirmar.`;
+      }
+    } else if (selectedMode === 'manual') {
+      const rootPart = document.getElementById('manRoot')?.value || '';
+      if (!rootPart) return 'Selecione a partição raiz (/) no modo manual.';
+    }
+    return '';
+  }
+  if (step === 3) {
+    const full = document.getElementById('accFullname').value.trim();
+    const user = document.getElementById('accUser').value.trim();
+    const p1 = document.getElementById('accPass').value;
+    const p2 = document.getElementById('accPass2').value;
+    const host = document.getElementById('accHost').value.trim();
+    if (!full) return 'Informe o nome completo.';
+    if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)) return 'Usuário inválido (use letras minúsculas, números, _ ou -).';
+    if (p1.length < 4) return 'A senha precisa ter pelo menos 4 caracteres.';
+    if (p1 !== p2) return 'As senhas não conferem.';
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/.test(host)) return 'Nome do computador (hostname) inválido.';
+    return '';
+  }
+  if (step === 4) {
+    if (!['sequoia', 'tahoe', 'later'].includes(selectedMacos)) {
+      return 'Escolha uma opção de macOS para continuar.';
+    }
+    return '';
+  }
+  return '';
+}
+
+function updateStepControls() {
+  document.querySelectorAll('.step-pill').forEach(b => {
+    const sn = Number(b.dataset.step);
+    b.classList.toggle('active', sn === curStep);
+    b.classList.toggle('done', sn < curStep);
+    b.disabled = sn > maxUnlockedStep;
+  });
+  document.getElementById('prevBtn').style.visibility = curStep === 1 ? 'hidden' : 'visible';
+  document.getElementById('nextBtn').style.display = curStep < 5 ? 'inline-flex' : 'none';
+  document.getElementById('installBtn').style.display = curStep === 5 ? 'inline-flex' : 'none';
+}
+
 function goStep(n) {
   if (n < 1 || n > 5) return;
+  if (n > maxUnlockedStep) {
+    showErr('Conclua a etapa atual e clique em "Continuar" para avançar.');
+    return;
+  }
   showErr('');
   curStep = n;
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.id === `step-${n}`));
-  document.querySelectorAll('.step-pill').forEach(b => {
-    const sn = Number(b.dataset.step);
-    b.classList.toggle('active', sn === n);
-    b.classList.toggle('done', sn < n);
-  });
-  document.getElementById('prevBtn').style.visibility = n === 1 ? 'hidden' : 'visible';
-  document.getElementById('nextBtn').style.display = n < 5 ? 'inline-flex' : 'none';
-  document.getElementById('installBtn').style.display = n === 5 ? 'inline-flex' : 'none';
+  updateStepControls();
   if (n === 2 && !disks.length) loadDisks();
   if (n === 5) loadPlanPreview();
 }
 
-async function nextStep() {
-  if (curStep === 3) {
-    const p1 = document.getElementById('accPass').value;
-    const p2 = document.getElementById('accPass2').value;
-    if (p1.length < 4) return showErr('A senha precisa ter pelo menos 4 caracteres.');
-    if (p1 !== p2) return showErr('As senhas não conferem.');
+function nextStep() {
+  const err = validateStep(curStep);
+  if (err) {
+    showErr(err);
+    return;
   }
+  if (curStep + 1 > maxUnlockedStep) maxUnlockedStep = curStep + 1;
   goStep(curStep + 1);
 }
 
@@ -70,7 +156,8 @@ async function loadSystem() {
   document.getElementById('hwBadges').innerHTML = badges.join('');
   document.getElementById('netStatusTxt').textContent = sysInfo.online
     ? 'Conectado — pronto para baixar macOS automaticamente após instalar.'
-    : 'Sem internet agora. Você pode conectar um Wi-Fi ou continuar em modo offline.';
+    : 'Sem internet agora. Conecte um Wi-Fi ou marque o modo offline abaixo.';
+  document.getElementById('offlineOptWrap').style.display = sysInfo.online ? 'none' : 'flex';
   document.getElementById('dryRunNote').style.display = sysInfo.dry_run ? 'block' : 'none';
   document.getElementById('gpartedBtn').style.display = sysInfo.gparted_available ? 'inline-flex' : 'none';
 
@@ -86,17 +173,24 @@ async function loadSystem() {
   const dEl = document.getElementById('vmDisk');
   dEl.max = String(rec.max_disk_gb || 250); dEl.value = String(rec.disk_gb || 64);
   document.getElementById('vmDiskVal').textContent = dEl.value;
+  updateStepControls();
 }
 
 async function loadWifi() {
   document.getElementById('wifiBox').style.display = 'block';
   const sel = document.getElementById('wifiSel');
+  const errEl = document.getElementById('wifiErrTxt');
+  errEl.style.display = 'none';
   sel.innerHTML = '<option>Procurando redes...</option>';
   const r = await fetch('/api/wifi');
   const d = await r.json();
   const nets = d.networks || [];
   if (!nets.length) {
-    sel.innerHTML = '<option value="">Nenhuma rede Wi-Fi encontrada</option>';
+    sel.innerHTML = `<option value="">${esc(d.error || 'Nenhuma rede Wi-Fi encontrada')}</option>`;
+    if (d.error) {
+      errEl.textContent = d.error;
+      errEl.style.display = 'block';
+    }
     return;
   }
   sel.innerHTML = nets.map(n =>
@@ -114,8 +208,9 @@ async function connectWifi() {
   });
   const d = await r.json();
   if (!r.ok) return showErr(d.error || 'Falha ao conectar Wi-Fi.');
+  document.getElementById('wifiPass').value = '';
   showErr('');
-  loadSystem();
+  await loadSystem();
 }
 
 function selectMode(mode) {
@@ -153,7 +248,6 @@ async function loadDisks() {
       selectedGapStart = pick.eligible_free_gaps[0].start_bytes;
     }
   }
-  // Populate manual selects
   const rootSel = document.getElementById('manRoot');
   const efiSel = document.getElementById('manEfi');
   const allParts = disks.flatMap(dk => (dk.partitions || []).map(p => ({ ...p, diskModel: dk.model })));
@@ -168,7 +262,7 @@ async function loadDisks() {
 function renderDisks() {
   const box = document.getElementById('diskList');
   if (!disks.length) {
-    box.innerHTML = '<div class="well">Nenhum disco >= 8 GB detectado nesta sessão. Em modo de demonstração no macOS, clique em Continuar ou teste o backend via unit tests.</div>';
+    box.innerHTML = '<div class="well">Nenhum disco &ge; 8 GB detectado nesta sessão.</div>';
     return;
   }
   box.innerHTML = disks.map(dk => {
@@ -282,6 +376,7 @@ async function startInstall() {
   showErr('');
   document.getElementById('installBtn').disabled = true;
   document.getElementById('prevBtn').disabled = true;
+  document.getElementById('poweroffBtn').disabled = true;
   document.getElementById('progBox').style.display = 'block';
   pollProgress();
 }
@@ -301,6 +396,7 @@ async function pollProgress() {
     showErr(d.error || 'Instalação falhou.');
     document.getElementById('prevBtn').disabled = false;
     document.getElementById('installBtn').disabled = false;
+    document.getElementById('poweroffBtn').disabled = false;
   } else {
     progTimer = setTimeout(pollProgress, 600);
   }
@@ -312,5 +408,7 @@ async function doReboot() {
   showErr(d.message || '');
 }
 
+document.addEventListener('keydown', () => hideSplash(), { once: true });
+setTimeout(hideSplash, 3200);
 loadSystem();
 goStep(1);

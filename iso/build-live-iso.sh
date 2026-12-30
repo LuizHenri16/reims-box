@@ -65,14 +65,15 @@ chroot "${CHROOT_DIR}" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pip
   apt-get install -y --no-install-recommends \
     linux-image-amd64 live-boot systemd-sysv sudo curl git python3 ca-certificates \
     sway xwayland python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
-    network-manager parted gparted dosfstools e2fsprogs squashfs-tools os-prober \
+    network-manager wpasupplicant rfkill parted gparted dosfstools e2fsprogs squashfs-tools os-prober \
     grub-efi-amd64-bin grub-pc-bin grub2-common efibootmgr pciutils usbutils \
     udev util-linux fonts-dejavu-core seatd dbus dbus-user-session libpam-systemd \
     xkb-data mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 \
-    firmware-linux-free firmware-amd-graphics firmware-intel-graphics firmware-nvidia-graphics firmware-iwlwifi
+    firmware-linux-free firmware-amd-graphics firmware-intel-graphics firmware-nvidia-graphics \
+    firmware-iwlwifi firmware-realtek firmware-atheros
   apt-get clean
   rm -rf /var/lib/apt/lists/*
-  systemctl enable seatd dbus NetworkManager >/dev/null 2>&1 || true
+  systemctl enable seatd dbus wpa_supplicant NetworkManager >/dev/null 2>&1 || true
   echo "reimsbox-live" > /etc/hostname
   id -u live >/dev/null 2>&1 || useradd -m -s /bin/bash live
   echo "live:live" | chpasswd

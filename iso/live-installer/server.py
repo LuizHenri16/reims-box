@@ -50,8 +50,12 @@ MIME = {
 
 
 def _quick(cmd: list[str], timeout: int = 8) -> tuple[int, str]:
+    env = os.environ.copy()
+    if cmd and cmd[0] == "nmcli":
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
         return r.returncode, (r.stdout or "").strip()
     except (OSError, subprocess.TimeoutExpired):
         return 1, ""
@@ -145,25 +149,51 @@ def get_system_info() -> dict[str, Any]:
     }
 
 
-def _list_wifi() -> list[dict[str, Any]]:
+def _nmcli(args: list[str], timeout: int = 12) -> tuple[int, str, str]:
+    nm_env = os.environ.copy()
+    nm_env["LC_ALL"] = "C"
+    nm_env["LANG"] = "C"
+    try:
+        r = subprocess.run(["nmcli", *args], env=nm_env, capture_output=True, text=True, timeout=timeout, check=False)
+        return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, "", str(exc)
+
+
+def _list_wifi_with_error() -> tuple[list[dict[str, Any]], str]:
     if not shutil.which("nmcli"):
-        return []
-    rc, out = _quick(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"], timeout=10)
-    if rc != 0:
-        return []
+        return [], "nmcli não encontrado nesta sessão."
+    if shutil.which("rfkill"):
+        _quick(["rfkill", "unblock", "wifi"], timeout=3)
+    rc, out = _quick(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"], timeout=15)
+    err = ""
+    if rc != 0 or not out:
+        rc2, out2 = _quick(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"], timeout=8)
+        if out2:
+            rc, out = rc2, out2
+        elif rc2 != 0:
+            err = "Falha ao consultar redes Wi-Fi (verifique se a placa está ativa)."
+    if rc != 0 and not out:
+        return [], err or "Falha ao listar redes Wi-Fi."
     seen: set[str] = set()
     nets: list[dict[str, Any]] = []
     for line in out.splitlines():
         parts = re.split(r"(?<!\\):", line)
         if len(parts) < 4:
             continue
-        ssid = parts[1].replace("\\:", ":").strip()
+        ssid = parts[1].replace("\\:", ":").replace("\\\\", "\\").strip()
         if not ssid or ssid in seen:
             continue
         seen.add(ssid)
-        nets.append({"active": parts[0] == "*", "ssid": ssid, "signal": int(parts[2] or 0) if parts[2].isdigit() else 0, "sec": parts[3]})
+        sig = int(parts[2].strip()) if parts[2].strip().isdigit() else 0
+        nets.append({"active": parts[0].strip() == "*", "ssid": ssid, "signal": sig, "sec": parts[3].strip()})
     nets.sort(key=lambda n: (0 if n["active"] else 1, -n["signal"]))
-    return nets[:20]
+    return nets[:25], ("" if nets else (err or "Nenhuma rede Wi-Fi detectada."))
+
+
+def _list_wifi() -> list[dict[str, Any]]:
+    nets, _ = _list_wifi_with_error()
+    return nets
 
 
 def _append_progress(stage: str, pct: int, line: str) -> None:
@@ -221,7 +251,8 @@ class InstallerHandler(BaseHTTPRequestHandler):
             self._send_json({"disks": scan_disks(), "is_uefi": Path("/sys/firmware/efi").is_dir()})
             return
         elif path == "/api/wifi":
-            self._send_json({"networks": _list_wifi(), "online": _check_internet()})
+            nets, wifi_err = _list_wifi_with_error()
+            self._send_json({"networks": nets, "online": _check_internet(), "error": wifi_err})
             return
         elif path == "/api/progress":
             with PROG_LOCK:
@@ -302,12 +333,28 @@ class InstallerHandler(BaseHTTPRequestHandler):
             if not ssid or not shutil.which("nmcli"):
                 self._send_json({"error": "Rede inválida ou nmcli indisponível."}, HTTPStatus.BAD_REQUEST)
                 return
-            cmd = ["nmcli", "dev", "wifi", "connect", ssid]
+            args = ["dev", "wifi", "connect", ssid]
             if password:
-                cmd += ["password", password]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=False)
-            if res.returncode != 0:
-                self._send_json({"error": (res.stderr or res.stdout).strip() or "Falha ao conectar Wi-Fi"}, HTTPStatus.BAD_REQUEST)
+                args += ["password", password]
+            rc, out, err = _nmcli(args, timeout=25)
+            msg = (out + (" " + err if err else "")).strip()
+            if rc != 0 and password and any(k in msg.lower() for k in ("key-mgmt", "keymgmt", "missing", "faltando")):
+                d_rc, d_out, _ = _nmcli(["-t", "-f", "DEVICE,TYPE", "dev"], timeout=6)
+                wifi_if = ""
+                if d_rc == 0:
+                    for line in d_out.splitlines():
+                        parts = re.split(r"(?<!\\):", line)
+                        if len(parts) >= 2 and parts[1].strip() == "wifi":
+                            wifi_if = parts[0].strip()
+                            break
+                if wifi_if:
+                    _nmcli(["con", "delete", ssid], timeout=8)
+                    arc, _, _ = _nmcli(["con", "add", "type", "wifi", "ifname", wifi_if, "con-name", ssid, "ssid", ssid, "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password], timeout=12)
+                    if arc == 0:
+                        rc, out, err = _nmcli(["con", "up", ssid], timeout=25)
+                        msg = (out + (" " + err if err else "")).strip()
+            if rc != 0:
+                self._send_json({"error": msg or "Falha ao conectar Wi-Fi"}, HTTPStatus.BAD_REQUEST)
                 return
             self._send_json({"ok": True, "online": _check_internet()})
             return
@@ -330,6 +377,14 @@ class InstallerHandler(BaseHTTPRequestHandler):
                 return
             threading.Thread(target=lambda: (time.sleep(0.5), subprocess.run(["systemctl", "reboot"], check=False)), daemon=True).start()
             self._send_json({"ok": True, "message": "Reiniciando..."})
+            return
+
+        if path == "/api/poweroff":
+            if DRY_RUN:
+                self._send_json({"ok": True, "message": "Modo simulação: desligamento ignorado."})
+                return
+            threading.Thread(target=lambda: (time.sleep(0.5), subprocess.run(["systemctl", "poweroff"], check=False)), daemon=True).start()
+            self._send_json({"ok": True, "message": "Desligando o computador..."})
             return
 
         self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
