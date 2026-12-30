@@ -57,13 +57,34 @@ run_kiosk() {
     fi
   fi
 
+  if command -v sway >/dev/null 2>&1; then
+    if declare -F reims_prepare_display_rc >/dev/null 2>&1; then
+      reims_prepare_display_rc "${SCRIPT_DIR}"
+    elif [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
+      "${SCRIPT_DIR}/configure-display.sh" --write-rc || true
+    fi
+    SWAY_SESSION_CFG="$(mktemp)"
+    cat > "${SWAY_SESSION_CFG}" <<EOF
+include "${HOME}/.config/sway/config"
+exec sh -c "bash '${SCRIPT_DIR}/run-panel-session.sh' '${URL}'; swaymsg exit"
+EOF
+    SWAY_ARGS=(-c "${SWAY_SESSION_CFG}")
+    if (declare -F reims_has_nvidia >/dev/null 2>&1 && reims_has_nvidia) || [[ -d /proc/driver/nvidia ]]; then
+      SWAY_ARGS=(--unsupported-gpu "${SWAY_ARGS[@]}")
+    fi
+    echo "==> Abrindo Painel ReimsBox em tela cheia via Sway (Ctrl+Q para sair)..."
+    sway "${SWAY_ARGS[@]}"
+    rm -f "${SWAY_SESSION_CFG}"
+    return
+  fi
+
   if command -v labwc >/dev/null 2>&1; then
     if declare -F reims_prepare_display_rc >/dev/null 2>&1; then
       reims_prepare_display_rc "${SCRIPT_DIR}"
     elif [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
       "${SCRIPT_DIR}/configure-display.sh" --write-rc || true
     fi
-    echo "==> Abrindo Painel ReimsBox em tela cheia via labwc (Ctrl+Q para sair)..."
+    echo "==> Abrindo Painel ReimsBox em tela cheia via labwc (fallback; Ctrl+Q para sair)..."
     labwc -S "bash ${SCRIPT_DIR}/run-panel-session.sh ${URL}"
     return
   fi
@@ -74,7 +95,7 @@ run_kiosk() {
     return
   fi
 
-  echo "Erro: nenhum servidor grafico (Wayland/X11), labwc ou cage disponivel."
+  echo "Erro: nenhum servidor grafico (Wayland/X11), sway, labwc ou cage disponivel."
   exit 1
 }
 

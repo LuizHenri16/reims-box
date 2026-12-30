@@ -565,6 +565,8 @@ function populateSelectedMonitorControls(d) {
   const hzSel = document.getElementById('dispHzSelect');
   const scSel = document.getElementById('dispScaleSelect');
   const primBtn = document.getElementById('dispPrimaryBtn');
+  const focusBtn = document.getElementById('dispFocusBtn');
+  const vrrChk = document.getElementById('dispVrrChk');
   if (!resSel || !hzSel || !scSel) return;
   const mons = Array.isArray(d.monitors) ? d.monitors : [];
   const mon = mons.find(m => m.name === selectedMonName) || mons[0];
@@ -581,9 +583,13 @@ function populateSelectedMonitorControls(d) {
     if (Math.abs(Number(opt.value) - sc) < 0.05) { opt.selected = true; matched = true; }
   });
   if (!matched) scSel.value = '1';
+  if (vrrChk) vrrChk.checked = Boolean(mon.vrr);
 
   if (primBtn) {
     primBtn.style.display = (mons.length >= 2 && mon.name !== d.primary) ? 'inline-flex' : 'none';
+  }
+  if (focusBtn) {
+    focusBtn.style.display = d.sway_active ? 'inline-flex' : 'none';
   }
 }
 
@@ -650,8 +656,10 @@ async function loadDisplay() {
         ? `Modo atual: ${modeNames[d.mode] || d.mode} (${hiddenMons.join(', ')} desligada — editar essa tela volta para Estender). `
         : '';
       const hotkeyTip = mons.length >= 2 ? ' Dica: Ctrl+Alt+Tab alterna entre as telas da VM se desconectar o monitor externo.' : '';
-      if (d.wayland_active) {
-        note.textContent = modeWarn + 'Sessão Wayland ativa (wlr-randr) — alterações são aplicadas imediatamente em cada monitor.' + hotkeyTip;
+      if (d.sway_active) {
+        note.textContent = modeWarn + 'Sessão Sway ativa (swaymsg IPC + VRR) — alterações são aplicadas imediatamente em cada monitor.' + hotkeyTip;
+      } else if (d.wayland_active) {
+        note.textContent = modeWarn + 'Sessão Wayland ativa (wlr-randr fallback) — alterações são aplicadas imediatamente em cada monitor.' + hotkeyTip;
       } else if (d.rates_source === 'edid') {
         note.textContent = modeWarn + 'Taxas lidas direto do EDID — as configurações salvas serão aplicadas automaticamente ao abrir o painel ou a VM.' + hotkeyTip;
       } else {
@@ -701,13 +709,22 @@ async function saveSelectedDisplay() {
   const resSel = document.getElementById('dispResSelect');
   const hzSel = document.getElementById('dispHzSelect');
   const scSel = document.getElementById('dispScaleSelect');
+  const vrrChk = document.getElementById('dispVrrChk');
   const payload = {
     output: selectedMonName || undefined,
     resolution: resSel ? resSel.value : undefined,
     refresh_hz: hzSel && hzSel.value ? Number(hzSel.value) : null,
     scale: scSel && scSel.value ? Number(scSel.value) : 1.0,
+    vrr: vrrChk ? Boolean(vrrChk.checked) : undefined,
   };
   await postDisplay(payload, 'Monitor atualizado!');
+}
+
+async function focusPrimaryDisplay() {
+  const r = await fetch('/api/display/focus-primary', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Erro ao focar tela principal', 'err');
+  toast(d.message || 'Tela principal focada!');
 }
 
 async function saveDisplayHz() {

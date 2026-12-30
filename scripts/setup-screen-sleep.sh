@@ -29,9 +29,13 @@ if ! [[ "${ARG}" =~ ^[0-9]+$ ]] || [[ "${ARG}" -lt 1 ]]; then
   exit 1
 fi
 
-echo "==> Instalando swayidle e wlopm..."
+echo "==> Instalando swayidle (e wlopm apenas se Sway nao estiver presente)..."
 sudo apt-get update
-sudo apt-get install -y swayidle wlopm
+if command -v sway >/dev/null 2>&1; then
+  sudo apt-get install -y swayidle
+else
+  sudo apt-get install -y swayidle wlopm
+fi
 
 echo "${ARG}" > "${SLEEP_FILE}"
 

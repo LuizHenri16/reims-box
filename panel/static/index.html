@@ -696,9 +696,13 @@
               </div>
             </div>
 
-            <div class="btn-row" style="flex-wrap:wrap;gap:8px;margin-bottom:12px">
+            <div class="btn-row" style="flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px">
               <button class="btn primary sm" onclick="withLoading(this, saveSelectedDisplay)">Aplicar neste monitor</button>
               <button class="btn sm" id="dispPrimaryBtn" style="display:none" onclick="withLoading(this, setSelectedPrimary)">Definir como principal</button>
+              <button class="btn sm" id="dispFocusBtn" style="display:none" onclick="withLoading(this, focusPrimaryDisplay)">Trazer tela principal</button>
+              <label class="check-opt" style="font-size:.82rem;margin-left:auto">
+                <input type="checkbox" id="dispVrrChk"> Adaptive Sync (VRR)
+              </label>
             </div>
 
             <!-- Controles multi-monitor (exibidos automaticamente com 2+ telas) -->

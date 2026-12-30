@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Wrapper de sessao Wayland (labwc -S) para o painel kiosk do ReimsBox.
+# Wrapper de sessao Wayland (Sway primario, fallback labwc -S) para o painel kiosk do ReimsBox.
 # Aplica a taxa de atualizacao (Hz) salva antes de abrir o WebKitGTK.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

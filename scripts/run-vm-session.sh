@@ -99,28 +99,55 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Opcional: desliga o backlight real da tela via swayidle + wlopm quando ocioso
-# e reaplica os Hz configurados automaticamente ao acordar a tela.
+# Opcional: desliga a tela fisica via swayidle (DPMS nativo do Sway ou wlopm no labwc)
+# e reaplica os Hz configurados automaticamente ao acordar.
 SLEEP_FILE="${HOME}/.config/reims-book/screen-sleep-mins"
-if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1 && command -v wlopm >/dev/null 2>&1; then
+if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1; then
   MINS="$(tr -d ' \r\n' < "${SLEEP_FILE}" 2>/dev/null || true)"
   if [[ "${MINS}" =~ ^[0-9]+$ ]] && [[ "${MINS}" -ge 1 ]]; then
     SECS="$((MINS * 60))"
-    swayidle -w \
-      timeout "${SECS}" 'wlopm --off \*' \
-      resume "wlopm --on \* && sleep 1 && bash ${SCRIPT_DIR}/configure-display.sh --apply-hz" >/dev/null 2>&1 &
-    IDLE_PID="$!"
+    if [[ -n "${SWAYSOCK:-}" && -S "${SWAYSOCK}" ]] && command -v swaymsg >/dev/null 2>&1; then
+      swayidle -w \
+        timeout "${SECS}" 'swaymsg "output * dpms off"' \
+        resume "swaymsg 'output * dpms on' && sleep 1 && bash ${SCRIPT_DIR}/configure-display.sh --apply-hz" >/dev/null 2>&1 &
+      IDLE_PID="$!"
+    elif command -v wlopm >/dev/null 2>&1; then
+      swayidle -w \
+        timeout "${SECS}" 'wlopm --off \*' \
+        resume "wlopm --on \* && sleep 1 && bash ${SCRIPT_DIR}/configure-display.sh --apply-hz" >/dev/null 2>&1 &
+      IDLE_PID="$!"
+    fi
   fi
 fi
 
-# Guardiao leve de Hz: reaplica automaticamente se o boot/modeset/sleep derrubar para 60 Hz
+# Guardiao leve de Hz e hotplug: reaplica Hz se cair para 60 Hz e foca Display 0 se tela externa sair (Sway)
 if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
   (
+    PREV_ACT=0
     sleep 3
     bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
     while true; do
       sleep 10
       bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
+      if [[ -n "${SWAYSOCK:-}" && -S "${SWAYSOCK}" ]] && command -v swaymsg >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+        CUR_ACT="$(swaymsg -t get_outputs 2>/dev/null | python3 -c 'import json,sys; print(sum(1 for o in json.load(sys.stdin) if o.get("active")))' 2>/dev/null || echo 0)"
+        if [[ "${PREV_ACT}" -ge 2 && "${CUR_ACT}" -eq 1 ]]; then
+          FIRST_WIN="$(swaymsg -t get_tree 2>/dev/null | python3 -c '
+import json, sys
+def walk(n):
+    if n.get("type") == "con" and (n.get("app_id") or n.get("window")):
+        yield n.get("id")
+    for ch in (n.get("nodes") or []) + (n.get("floating_nodes") or []):
+        yield from walk(ch)
+ids = [i for i in walk(json.load(sys.stdin)) if i]
+print(ids[0] if len(ids) >= 2 else "")
+' 2>/dev/null || true)"
+          if [[ -n "${FIRST_WIN}" ]]; then
+            swaymsg "[con_id=${FIRST_WIN}] focus" >/dev/null 2>&1 || true
+          fi
+        fi
+        [[ "${CUR_ACT}" =~ ^[0-9]+$ ]] && PREV_ACT="${CUR_ACT}"
+      fi
     done
   ) &
   HZ_GUARD_PID="$!"

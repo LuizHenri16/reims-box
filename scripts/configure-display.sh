@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Gerenciador automatico de monitores do ReimsBox (multi-monitor zero-config):
+# Gerenciador automatico de monitores do ReimsBox (Sway primario + fallback labwc/wlr-randr):
 # - Detecta ate 4 conectores DRM ativos (eDP-* primeiro, depois DP/HDMI/outros).
-# - Respeita ~/.config/reims-book/display.json (mode, primary, layout e outputs[nome]: resolution, refresh_hz, scale).
-# - Gera ~/.config/labwc/rc.xml (1 tela ativa: MoveTo/ResizeTo fullscreen; 2+: sem MoveTo para nao empilhar).
+# - Respeita ~/.config/reims-book/display.json (mode, primary, layout e outputs[nome]: resolution, refresh_hz, scale, vrr).
+# - Gera ~/.config/sway/config (e ~/.config/labwc/rc.xml apenas se labwc existir, como fallback).
 # - Sincroniza --displays / --resolution / --refresh-rate nativamente no reims-ctl.
-# - Aplica --on/--off, --mode (Hz exato), --scale e --pos via wlr-randr quando em sessao Wayland.
+# - Aplica via swaymsg (IPC JSON nativo) quando em Sway, ou wlr-randr em sessao labwc.
 #
 # Uso:
 #   ./scripts/configure-display.sh --write-rc
@@ -16,6 +16,7 @@ set -euo pipefail
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
 CFG_FILE="${HOME}/.config/reims-book/display.json"
+SWAY_CFG_FILE="${HOME}/.config/sway/config"
 RC_FILE="${HOME}/.config/labwc/rc.xml"
 VMS_DIR="${HOME}/.local/share/reims-ctl/vms"
 DO_RC=0
@@ -120,6 +121,7 @@ for m in ordered:
     s_sc = oc.get("scale")
     sc_val = float(s_sc) if s_sc not in (None, "") else 1.0
     m["scale"] = sc_val if sc_val > 0 else 1.0
+    m["vrr"] = bool(oc.get("vrr", False))
 
 # Filtra ativos conforme modo
 if mode == "internal":
@@ -203,22 +205,81 @@ RES_CSV="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["res_csv"]
 DISP_W="${PRIMARY_RES%x*}"
 DISP_H="${PRIMARY_RES#*x}"
 
-# 1. Atualiza ~/.config/labwc/rc.xml
+# 1. Atualiza ~/.config/sway/config (compositor primario)
 if [[ "${DO_RC}" -eq 1 ]]; then
-  mkdir -p "${HOME}/.config/labwc"
-  if [[ "${DISP_COUNT}" -ge 2 ]]; then
-    WINDOW_RULE_BLOCK='    <windowRule identifier="*" serverDecoration="no" />'
-    RC_MARKER='serverDecoration="no" />'
-  else
-    WINDOW_RULE_BLOCK="    <windowRule identifier=\"*\" serverDecoration=\"no\">
+  mkdir -p "${HOME}/.config/sway"
+  SWAY_OUTPUT_LINES="$(python3 - "${PLAN_JSON}" <<'PY'
+import json, sys
+plan = json.loads(sys.argv[1])
+lines = ["output * bg #000000 solid_color"]
+for dname in plan.get("disabled", []):
+    lines.append(f'output "{dname}" disable')
+for m in plan.get("active", []):
+    name = m["name"]
+    if not name:
+        continue
+    res = m["res"]
+    hz = m["hz"]
+    mode_str = f"{res}@{hz:g}Hz" if hz is not None else res
+    scale = m["scale"]
+    px, py = m["x"], m["y"]
+    vrr = "on" if m.get("vrr") else "off"
+    lines.append(f'output "{name}" enable mode {mode_str} scale {scale:g} pos {px} {py} adaptive_sync {vrr}')
+print("\n".join(lines))
+PY
+)"
+  cat > "${SWAY_CFG_FILE}" <<EOF
+# Gerado automaticamente pelo ReimsBox (configure-display.sh).
+# Configuracao minimalista para VM macOS borderless e painel kiosk.
+xwayland enable
+default_border none
+default_floating_border none
+hide_edge_borders both
+gaps inner 0
+gaps outer 0
+focus_follows_mouse no
+mouse_warping none
+
+${SWAY_OUTPUT_LINES}
+
+input "type:touchpad" {
+    tap enabled
+    tap_button_map lrm
+    natural_scroll enabled
+    middle_emulation enabled
+}
+
+input "type:keyboard" {
+    repeat_rate 35
+    repeat_delay 400
+}
+
+for_window [app_id=".*"] border none
+for_window [class=".*"] border none
+
+# Todos os atalhos (Cmd+Tab, Option+Tab, XF86Audio*, etc.) vao direto para o macOS.
+# Atalhos reservados do host:
+bindsym Control+Mod1+Tab focus next
+bindsym Control+Mod1+Shift+Tab focus prev
+bindsym Control+Mod1+Shift+q exit
+EOF
+
+  # Fallback: atualiza ~/.config/labwc/rc.xml apenas se labwc estiver instalado
+  if command -v labwc >/dev/null 2>&1; then
+    mkdir -p "${HOME}/.config/labwc"
+    if [[ "${DISP_COUNT}" -ge 2 ]]; then
+      WINDOW_RULE_BLOCK='    <windowRule identifier="*" serverDecoration="no" />'
+      RC_MARKER='serverDecoration="no" />'
+    else
+      WINDOW_RULE_BLOCK="    <windowRule identifier=\"*\" serverDecoration=\"no\">
       <action name=\"MoveTo\" x=\"0\" y=\"0\"/>
       <action name=\"ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\"/>
     </windowRule>"
-    RC_MARKER="ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\""
-  fi
+      RC_MARKER="ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\""
+    fi
 
-  if [[ ! -f "${RC_FILE}" ]] || ! grep -q "${RC_MARKER}" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null || ! grep -q 'key="C-A-Tab"' "${RC_FILE}" 2>/dev/null; then
-    cat > "${RC_FILE}" <<EOF
+    if [[ ! -f "${RC_FILE}" ]] || ! grep -q "${RC_MARKER}" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null || ! grep -q 'key="C-A-Tab"' "${RC_FILE}" 2>/dev/null; then
+      cat > "${RC_FILE}" <<EOF
 <?xml version="1.0"?>
 <labwc_config>
   <core>
@@ -261,6 +322,7 @@ ${WINDOW_RULE_BLOCK}
   </keyboard>
 </labwc_config>
 EOF
+    fi
   fi
 fi
 
@@ -276,26 +338,132 @@ if [[ -n "${SYNC_VM}" ]] && command -v reims-ctl >/dev/null 2>&1; then
   fi
 fi
 
-# 3. Aplica modo, escala, Hz exato e posicoes via wlr-randr quando em sessao Wayland
-if [[ "${DO_HZ}" -eq 1 ]] && command -v wlr-randr >/dev/null 2>&1; then
-  if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
-    UID_NUM="$(id -u)"
-    if [[ -d "/run/user/${UID_NUM}" ]]; then
+# 3. Aplica via swaymsg (primario, IPC JSON nativo) ou wlr-randr (fallback labwc)
+if [[ "${DO_HZ}" -eq 1 ]]; then
+  UID_NUM="$(id -u)"
+  if [[ -z "${SWAYSOCK:-}" && -d "/run/user/${UID_NUM}" ]]; then
+    for sock in "/run/user/${UID_NUM}"/sway-ipc.*.sock; do
+      if [[ -S "${sock}" ]]; then
+        export SWAYSOCK="${sock}"
+        break
+      fi
+    done
+  fi
+
+  if [[ -n "${SWAYSOCK:-}" && -S "${SWAYSOCK}" ]] && command -v swaymsg >/dev/null 2>&1; then
+    MAX_TRIES=10
+    [[ "${ENSURE_ONLY}" -eq 1 ]] && MAX_TRIES=1
+    for _attempt in $(seq 1 "${MAX_TRIES}"); do
+      SWAY_JSON="$(swaymsg -t get_outputs 2>/dev/null || true)"
+      if [[ -n "${SWAY_JSON}" ]]; then
+        SWAY_CMDS="$(python3 - "${PLAN_JSON}" "${ENSURE_ONLY}" "${SWAY_JSON}" <<'PY'
+import json, sys
+plan = json.loads(sys.argv[1])
+ensure = sys.argv[2] == "1"
+outputs = json.loads(sys.argv[3])
+live = {str(o.get("name")): o for o in outputs if isinstance(o, dict) and o.get("name")}
+cmds = []
+
+for dname in plan.get("disabled", []):
+    lv = live.get(dname)
+    if lv and lv.get("active", False):
+        cmds.append(f'output "{dname}" disable')
+
+for m in plan.get("active", []):
+    name = m["name"]
+    lv = live.get(name)
+    if not lv:
+        continue
+    res = m["res"]
+    target_hz = m["hz"]
+    scale = float(m["scale"])
+    px, py = int(m["x"]), int(m["y"])
+    vrr_want = "enabled" if m.get("vrr") else "disabled"
+
+    cur_mode = lv.get("current_mode") or {}
+    cur_res = f"{cur_mode.get('width')}x{cur_mode.get('height')}" if cur_mode.get("width") else ""
+    cur_hz = float(cur_mode.get("refresh", 0)) / 1000.0 if cur_mode.get("refresh") else None
+    cur_scale = float(lv.get("scale") or 1.0)
+    rect = lv.get("rect") or {}
+    cur_x, cur_y = int(rect.get("x", 0)), int(rect.get("y", 0))
+    is_active = bool(lv.get("active", False))
+    cur_vrr = str(lv.get("adaptive_sync_status") or "disabled").lower()
+
+    modes = lv.get("modes") or []
+    live_res_set = {f"{md['width']}x{md['height']}" for md in modes if md.get("width") and md.get("height")}
+    eff_res = res if (not live_res_set or res in live_res_set) else (cur_res or res)
+
+    chosen_mode = None
+    mode_diff = False
+    if target_hz is not None:
+        cands = []
+        for md in modes:
+            if f"{md.get('width')}x{md.get('height')}" == eff_res and md.get("refresh"):
+                hz_f = float(md["refresh"]) / 1000.0
+                cands.append((abs(hz_f - target_hz), f"{md['refresh']/1000.0:.6f}".rstrip("0").rstrip("."), hz_f))
+        if cands:
+            cands.sort(key=lambda t: t[0])
+            if cands[0][0] <= 2.5 and (cur_res != eff_res or cur_hz is None or abs(cur_hz - cands[0][2]) > 0.5):
+                chosen_mode = f"{eff_res}@{cands[0][1]}Hz"
+                mode_diff = True
+    elif cur_res != eff_res and eff_res in live_res_set:
+        chosen_mode = eff_res
+        mode_diff = True
+
+    scale_diff = abs(cur_scale - scale) > 0.02
+    pos_diff = cur_x != px or cur_y != py
+    vrr_diff = cur_vrr != vrr_want
+    if ensure and not (not is_active or mode_diff or scale_diff or pos_diff or vrr_diff):
+        continue
+    if not is_active or mode_diff or scale_diff or pos_diff or vrr_diff:
+        parts = [f'output "{name}"', "enable"]
+        if chosen_mode:
+            parts.append(f"mode {chosen_mode}")
+        if scale_diff or not is_active:
+            parts.append(f"scale {scale:g}")
+        if pos_diff or not is_active:
+            parts.append(f"pos {px} {py}")
+        if vrr_diff:
+            parts.append("adaptive_sync on" if m.get("vrr") else "adaptive_sync off")
+        cmds.append(" ".join(parts))
+
+for c in cmds:
+    print(c)
+PY
+)"
+        if [[ -n "${SWAY_CMDS}" ]]; then
+          OK_ALL=1
+          while IFS= read -r scmd; do
+            [[ -n "${scmd}" ]] || continue
+            echo "==> swaymsg ${scmd}"
+            if ! SWAY_ERR="$(swaymsg "${scmd}" 2>&1)"; then
+              echo "[AVISO] swaymsg falhou: ${SWAY_ERR}" >&2
+              OK_ALL=0
+            fi
+          done <<< "${SWAY_CMDS}"
+          [[ "${OK_ALL}" -eq 1 ]] && break
+        else
+          break
+        fi
+      fi
+      sleep 0.5
+    done
+  elif command -v wlr-randr >/dev/null 2>&1; then
+    if [[ -z "${WAYLAND_DISPLAY:-}" && -d "/run/user/${UID_NUM}" ]]; then
       for sock in "/run/user/${UID_NUM}"/wayland-*; do
         [[ -e "${sock}" && "${sock}" != *.lock ]] || continue
         export WAYLAND_DISPLAY="$(basename "${sock}")"
         break
       done
     fi
-  fi
 
-  if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-    MAX_TRIES=10
-    [[ "${ENSURE_ONLY}" -eq 1 ]] && MAX_TRIES=1
-    for _attempt in $(seq 1 "${MAX_TRIES}"); do
-      WLR_OUT="$(wlr-randr 2>/dev/null || true)"
-      if [[ -n "${WLR_OUT}" ]]; then
-        CMD_LINE="$(python3 - "${PLAN_JSON}" "${ENSURE_ONLY}" "${WLR_OUT}" <<'PY'
+    if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+      MAX_TRIES=10
+      [[ "${ENSURE_ONLY}" -eq 1 ]] && MAX_TRIES=1
+      for _attempt in $(seq 1 "${MAX_TRIES}"); do
+        WLR_OUT="$(wlr-randr 2>/dev/null || true)"
+        if [[ -n "${WLR_OUT}" ]]; then
+          CMD_LINE="$(python3 - "${PLAN_JSON}" "${ENSURE_ONLY}" "${WLR_OUT}" <<'PY'
 import json, re, sys
 plan = json.loads(sys.argv[1])
 ensure = sys.argv[2] == "1"
@@ -383,19 +551,20 @@ if args and (not ensure or needs_apply):
     print(" ".join(args))
 PY
 )"
-        if [[ -n "${CMD_LINE}" ]]; then
-          echo "==> wlr-randr ${CMD_LINE}"
-          # shellcheck disable=SC2086
-          if WLR_ERR="$(wlr-randr ${CMD_LINE} 2>&1)"; then
-            break
+          if [[ -n "${CMD_LINE}" ]]; then
+            echo "==> wlr-randr ${CMD_LINE}"
+            # shellcheck disable=SC2086
+            if WLR_ERR="$(wlr-randr ${CMD_LINE} 2>&1)"; then
+              break
+            else
+              echo "[AVISO] wlr-randr falhou: ${WLR_ERR}" >&2
+            fi
           else
-            echo "[AVISO] wlr-randr falhou: ${WLR_ERR}" >&2
+            break
           fi
-        else
-          break
         fi
-      fi
-      sleep 0.5
-    done
+        sleep 0.5
+      done
+    fi
   fi
 fi

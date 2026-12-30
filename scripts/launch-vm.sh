@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Abre a VM macOS na tela principal do host (desktop ou notebook).
-# Se estiver em um TTY puro (sem Wayland/X11), usa o compositor leve 'labwc' (ou 'cage').
+# Se estiver em um TTY puro (sem Wayland/X11), usa 'sway' (com fallback para 'labwc'/'cage').
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "${SCRIPT_DIR}/lib-session.sh" ]]; then
@@ -36,11 +36,30 @@ if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]; then
   exec reims-ctl start "${VM_NAME}"
 fi
 
+if command -v sway >/dev/null 2>&1; then
+  if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
+    "${SCRIPT_DIR}/configure-display.sh" --write-rc --sync-vm "${VM_NAME}" || true
+  fi
+  SWAY_SESSION_CFG="$(mktemp)"
+  trap 'rm -f "${SWAY_SESSION_CFG}"' EXIT
+  cat > "${SWAY_SESSION_CFG}" <<EOF
+include "${HOME}/.config/sway/config"
+exec sh -c "bash '${SCRIPT_DIR}/run-vm-session.sh' '${VM_NAME}'; swaymsg exit"
+EOF
+  SWAY_ARGS=(-c "${SWAY_SESSION_CFG}")
+  if (declare -F reims_has_nvidia >/dev/null 2>&1 && reims_has_nvidia) || [[ -d /proc/driver/nvidia ]]; then
+    SWAY_ARGS=(--unsupported-gpu "${SWAY_ARGS[@]}")
+  fi
+  echo "==> TTY puro detectado. Abrindo VM '${VM_NAME}' via Sway..."
+  sway "${SWAY_ARGS[@]}"
+  exit $?
+fi
+
 if command -v labwc >/dev/null 2>&1; then
   if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
     "${SCRIPT_DIR}/configure-display.sh" --write-rc --sync-vm "${VM_NAME}" || true
   fi
-  echo "==> TTY puro detectado. Abrindo VM '${VM_NAME}' via labwc (com tap-to-click)..."
+  echo "==> TTY puro detectado. Abrindo VM '${VM_NAME}' via labwc (fallback)..."
   exec labwc -S "bash ${SCRIPT_DIR}/run-vm-session.sh ${VM_NAME}"
 fi
 
