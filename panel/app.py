@@ -281,11 +281,11 @@ def build_apps_catalog(host_hdr: str, bat_present: bool) -> list[dict[str, Any]]
         {
             "id": "reimsbox-battery",
             "name": "ReimsBox Battery",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "platform": "macOS 13+",
             "badge": "Notebook" if bat_present else "Oculta em desktop",
             "available_for_host": bat_present,
-            "desc": "Indicador nativo na barra de menus do macOS (Swift + SF Symbols) com %, saúde, limite de carga (80/85/100%), perfil térmico e slider de brilho físico do notebook. Se oculta automaticamente em desktops sem bateria.",
+            "desc": "Indicador nativo na barra de menus do macOS (Swift + SF Symbols) com %, consumo instantâneo (W), saúde, limite de carga (80/85/100%), perfil térmico e slider de brilho físico do notebook. Se oculta automaticamente em desktops sem bateria.",
             "install_cmd": f"curl -fsSL http://{host_hdr}/api/apps/battery/install.sh | bash",
             "download_url": "/api/apps/battery/install.sh",
         },
@@ -1644,8 +1644,11 @@ def update_vm_toml(
     return True, "Atualizado com sucesso"
 
 
+POWER_SUPPLY_DIR = Path("/sys/class/power_supply")
+
+
 def get_battery_info() -> dict[str, Any]:
-    ps_dir = Path("/sys/class/power_supply")
+    ps_dir = POWER_SUPPLY_DIR
     if not ps_dir.exists():
         return {"present": False}
 
@@ -1690,6 +1693,20 @@ def get_battery_info() -> dict[str, Any]:
     health_pct = min(100, int(round((full / design) * 100))) if full and design else None
     charge_limit = _read_int("charge_control_end_threshold")
 
+    power_watts: float | None = None
+    p_now = _read_int("power_now")
+    if p_now is not None:
+        w = abs(p_now) / 1_000_000.0
+        if 0.0 <= w <= 300.0:
+            power_watts = round(w, 1)
+    else:
+        v_now = _read_int("voltage_now")
+        c_now = _read_int("current_now")
+        if v_now is not None and c_now is not None:
+            w = (abs(v_now) / 1_000_000.0) * (abs(c_now) / 1_000_000.0)
+            if 0.0 <= w <= 300.0:
+                power_watts = round(w, 1)
+
     return {
         "present": True,
         "name": bat.name,
@@ -1698,6 +1715,7 @@ def get_battery_info() -> dict[str, Any]:
         "ac_online": ac_online,
         "health_pct": health_pct,
         "charge_limit": charge_limit,
+        "power_watts": power_watts,
     }
 
 
@@ -3029,7 +3047,7 @@ cat > "${{APP_DIR}}/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>ReimsBoxBattery</string>
   <key>CFBundleIdentifier</key><string>local.reimsbox.battery</string>
   <key>CFBundleName</key><string>ReimsBox Battery</string>
-  <key>CFBundleShortVersionString</key><string>1.1</string>
+  <key>CFBundleShortVersionString</key><string>1.2</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>
   <dict>

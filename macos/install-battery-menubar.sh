@@ -45,7 +45,7 @@ cat > "${PLIST_PATH}" <<'EOF'
   <key>CFBundleName</key>
   <string>ReimsBox Battery</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.1</string>
+  <string>1.2</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSAppTransportSecurity</key>

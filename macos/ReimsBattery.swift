@@ -9,6 +9,7 @@ struct BatteryInfo: Decodable {
     let ac_online: Bool?
     let health_pct: Int?
     let charge_limit: Int?
+    let power_watts: Double?
 }
 
 struct ThermalInfo: Decodable {
@@ -43,6 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var sendingBrightness = false
     private var queuedBrightness: Int?
     private let stateLock = NSLock()
+    private var showWattsInBar: Bool {
+        get { UserDefaults.standard.bool(forKey: "showWattsInBar") }
+        set { UserDefaults.standard.set(newValue, forKey: "showWattsInBar") }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -165,11 +170,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if self.isMenuOpen {
             if let btn = self.statusItem?.button {
-                btn.title = " \(decoded.battery.pct ?? 0)%"
+                btn.title = self.formatBarTitle(decoded.battery)
             }
             return
         }
         self.renderBattery(decoded)
+    }
+
+    private func formatBarTitle(_ bat: BatteryInfo) -> String {
+        let pct = bat.pct ?? 0
+        if showWattsInBar, let w = bat.power_watts {
+            return String(format: " %d%% · %.1fW", pct, w)
+        }
+        return " \(pct)%"
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -238,7 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             img?.isTemplate = true
             btn.image = img
             btn.imagePosition = .imageLeading
-            btn.title = " \(pct)%"
+            btn.title = formatBarTitle(bat)
         }
 
         let statusPT: String
@@ -255,6 +268,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let title = (res.host_model?.isEmpty == false) ? "Bateria · \(res.host_model!)" : "Bateria do Host"
         menu.addItem(disabledItem(title))
         menu.addItem(disabledItem("Nível: \(pct)% (\(statusPT))"))
+        if let w = bat.power_watts {
+            let wStr = String(format: "%.1f W", w)
+            let label = charging ? "Carregando: \(wStr)" : (bat.status?.lowercased() == "discharging" ? "Consumo: \(wStr)" : "Potência: \(wStr)")
+            menu.addItem(disabledItem(label))
+        }
         if let h = bat.health_pct {
             menu.addItem(disabledItem("Saúde: \(h)%"))
         }
@@ -299,6 +317,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+        if bat.power_watts != nil {
+            let wItem = actionItem("Mostrar W na barra", #selector(toggleWattsInBar))
+            wItem.state = showWattsInBar ? .on : .off
+            menu.addItem(wItem)
+        }
         menu.addItem(actionItem("Atualizar agora", #selector(refresh)))
         menu.addItem(actionItem("Abrir Painel Web", #selector(openPanel)))
         menu.addItem(.separator())
@@ -429,6 +452,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func setThermalProfile(_ sender: NSMenuItem) {
         guard let prof = sender.representedObject as? String else { return }
         postJSON("/api/power/profile", payload: ["profile": prof])
+    }
+
+    @objc private func toggleWattsInBar() {
+        showWattsInBar.toggle()
+        if let last = lastResponse, last.battery.present {
+            renderBattery(last)
+        }
     }
 
     @objc private func openPanel() {
