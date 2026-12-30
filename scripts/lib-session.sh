@@ -24,26 +24,27 @@ reims_setup_session_env() {
   if [[ -z "${XKB_DEFAULT_LAYOUT:-}" ]]; then
     if [[ -r /etc/X11/xorg.conf.d/00-keyboard.conf ]]; then
       local lay mod var opt
-      lay="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbLayout"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1)"
-      mod="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbModel"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1)"
-      var="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbVariant"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1)"
-      opt="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbOptions"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1)"
-      [[ -n "${lay}" ]] && export XKB_DEFAULT_LAYOUT="${lay}"
-      [[ -n "${mod}" ]] && export XKB_DEFAULT_MODEL="${mod}"
-      [[ -n "${var}" ]] && export XKB_DEFAULT_VARIANT="${var}"
-      [[ -n "${opt}" ]] && export XKB_DEFAULT_OPTIONS="${opt}"
+      lay="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbLayout"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1 || true)"
+      mod="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbModel"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1 || true)"
+      var="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbVariant"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1 || true)"
+      opt="$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbOptions"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | tail -n 1 || true)"
+      if [[ -n "${lay}" ]]; then export XKB_DEFAULT_LAYOUT="${lay}"; fi
+      if [[ -n "${mod}" ]]; then export XKB_DEFAULT_MODEL="${mod}"; fi
+      if [[ -n "${var}" ]]; then export XKB_DEFAULT_VARIANT="${var}"; fi
+      if [[ -n "${opt}" ]]; then export XKB_DEFAULT_OPTIONS="${opt}"; fi
     elif [[ -r /etc/default/keyboard ]]; then
       local k_lay k_mod k_var k_opt
-      k_lay="$(sed -n 's/^XKBLAYOUT="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1)"
-      k_mod="$(sed -n 's/^XKBMODEL="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1)"
-      k_var="$(sed -n 's/^XKBVARIANT="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1)"
-      k_opt="$(sed -n 's/^XKBOPTIONS="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1)"
-      [[ -n "${k_lay}" ]] && export XKB_DEFAULT_LAYOUT="${k_lay}"
-      [[ -n "${k_mod}" ]] && export XKB_DEFAULT_MODEL="${k_mod}"
-      [[ -n "${k_var}" ]] && export XKB_DEFAULT_VARIANT="${k_var}"
-      [[ -n "${k_opt}" ]] && export XKB_DEFAULT_OPTIONS="${k_opt}"
+      k_lay="$(sed -n 's/^XKBLAYOUT="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1 || true)"
+      k_mod="$(sed -n 's/^XKBMODEL="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1 || true)"
+      k_var="$(sed -n 's/^XKBVARIANT="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1 || true)"
+      k_opt="$(sed -n 's/^XKBOPTIONS="\?\([^"]*\)"\?/\1/p' /etc/default/keyboard | tail -n 1 || true)"
+      if [[ -n "${k_lay}" ]]; then export XKB_DEFAULT_LAYOUT="${k_lay}"; fi
+      if [[ -n "${k_mod}" ]]; then export XKB_DEFAULT_MODEL="${k_mod}"; fi
+      if [[ -n "${k_var}" ]]; then export XKB_DEFAULT_VARIANT="${k_var}"; fi
+      if [[ -n "${k_opt}" ]]; then export XKB_DEFAULT_OPTIONS="${k_opt}"; fi
     fi
   fi
+  return 0
 }
 
 reims_find_sway_sock() {
