@@ -3029,7 +3029,7 @@ cat > "${{APP_DIR}}/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>ReimsBoxBattery</string>
   <key>CFBundleIdentifier</key><string>local.reimsbox.battery</string>
   <key>CFBundleName</key><string>ReimsBox Battery</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>1.1</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>
   <dict>
