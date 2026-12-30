@@ -1441,25 +1441,56 @@ def apply_display_cfg(
     return True, f"Salvo ({summary}). Será aplicado ao abrir o painel ou a VM."
 
 
+def parse_bt_sharing_status(raw: str) -> tuple[bool | None, str]:
+    txt = " ".join((raw or "").split())
+    if not txt:
+        return None, ""
+    airdrop = ""
+    if "AirDrop:" in txt:
+        bt_part, airdrop = txt.split("AirDrop:", 1)
+        airdrop = airdrop.strip()
+    else:
+        bt_part = txt
+    low = bt_part.lower()
+    if "not installed" in low or "isn't installed" in low or "nao instalado" in low:
+        bt_installed: bool | None = False
+    elif "installed" in low or "running" in low or "active" in low:
+        bt_installed = True
+    else:
+        bt_installed = None
+    return bt_installed, airdrop
+
+
 def get_vm_wireless_info(vm: str) -> dict[str, Any]:
     cfg_path = VMS_DIR / vm / "vm.toml"
     enabled = False
-    if cfg_path.is_file() and tomllib is not None:
-        try:
-            parsed = tomllib.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
-            net = parsed.get("network") if isinstance(parsed.get("network"), dict) else {}
-            enabled = bool(net.get("wireless", False))
-        except Exception:
-            pass
+    if cfg_path.is_file():
+        raw_cfg = cfg_path.read_text(encoding="utf-8", errors="replace")
+        if tomllib is not None:
+            try:
+                parsed = tomllib.loads(raw_cfg)
+                net = parsed.get("network") if isinstance(parsed.get("network"), dict) else {}
+                enabled = bool(net.get("wireless", False))
+            except Exception:
+                pass
+        else:
+            m = re.search(r"^\s*wireless\s*=\s*(true|false)\b", raw_cfg, flags=re.IGNORECASE | re.MULTILINE)
+            if m:
+                enabled = m.group(1).lower() == "true"
     bt_status = ""
+    bt_installed: bool | None = None
+    airdrop_status = ""
     reims_bin = shutil.which("reims-ctl", path=ENV["PATH"])
     if reims_bin:
-        bt_status = run_quick([reims_bin, "bluetooth-sharing", "status"], timeout=4)
+        bt_status = run_quick([reims_bin, "bluetooth-sharing"], timeout=5)
+        bt_installed, airdrop_status = parse_bt_sharing_status(bt_status)
     return {
         "vm": vm,
         "enabled": enabled,
+        "bt_installed": bt_installed,
         "bt_sharing_status": bt_status,
-        "supported_macos": "macOS 15.8.5, 26.6.2 e 26.7.2 (Wi-Fi/BT/AirDrop em x86-64)",
+        "airdrop_status": airdrop_status,
+        "supported_macos": "macOS 15.7.9–15.8.5 e 26.6.1–26.7.5 (Wi-Fi/BT/AirDrop em x86-64)",
     }
 
 
@@ -3371,6 +3402,14 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                 self.send_json({"error": "reims-ctl não encontrado"}, status=HTTPStatus.BAD_REQUEST)
                 return
             if body.get("install_bt_service"):
+                if subprocess.run(["sudo", "-n", "true"], env=ENV, capture_output=True, timeout=3, check=False).returncode != 0:
+                    self.send_json(
+                        {
+                            "error": "O serviço bluetooth-sharing exige senha sudo (sem TTY no painel). Rode no SSH/terminal do host: reims-ctl bluetooth-sharing install"
+                        },
+                        status=HTTPStatus.BAD_REQUEST,
+                    )
+                    return
                 ok, msg = start_background_task(
                     "Instalar bluetooth-sharing",
                     [reims_bin, "bluetooth-sharing", "install"],
