@@ -67,12 +67,12 @@ chroot "${CHROOT_DIR}" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pip
     sway xwayland python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
     network-manager parted gparted dosfstools e2fsprogs squashfs-tools os-prober \
     grub-efi-amd64-bin grub-pc-bin grub2-common efibootmgr pciutils usbutils \
-    udev util-linux fonts-dejavu-core seatd dbus \
-    mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 \
-    firmware-linux-free firmware-linux-nonfree firmware-amd-graphics firmware-misc-nonfree
+    udev util-linux fonts-dejavu-core seatd dbus dbus-user-session libpam-systemd \
+    xkb-data mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 \
+    firmware-linux-free firmware-amd-graphics firmware-intel-graphics firmware-nvidia-graphics firmware-iwlwifi
   apt-get clean
   rm -rf /var/lib/apt/lists/*
-  systemctl enable seatd NetworkManager >/dev/null 2>&1 || true
+  systemctl enable seatd dbus NetworkManager >/dev/null 2>&1 || true
   echo "reimsbox-live" > /etc/hostname
   id -u live >/dev/null 2>&1 || useradd -m -s /bin/bash live
   echo "live:live" | chpasswd
@@ -95,8 +95,9 @@ ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
 EOF
 
 cat > "${CHROOT_DIR}/root/.bash_profile" <<'EOF'
-if [[ -z "${WAYLAND_DISPLAY:-}" && "$(tty)" == "/dev/tty1" ]]; then
-  exec bash /opt/reimsbox/iso/live-installer/launch-installer.sh
+if [[ -z "${WAYLAND_DISPLAY:-}" && "$(tty 2>/dev/null || true)" == "/dev/tty1" && ! -f /tmp/reims-installer-ran ]]; then
+  touch /tmp/reims-installer-ran
+  bash /opt/reimsbox/iso/live-installer/launch-installer.sh || true
 fi
 EOF
 

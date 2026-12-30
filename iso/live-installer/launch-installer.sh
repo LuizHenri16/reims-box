@@ -10,6 +10,7 @@ export REIMS_INSTALLER_BIND="127.0.0.1"
 export XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-br}"
 export XKB_DEFAULT_MODEL="${XKB_DEFAULT_MODEL:-abnt2}"
 export WLR_RENDERER_ALLOW_SOFTWARE=1
+export WLR_NO_HARDWARE_CURSORS=1
 export KIOSK_URL="http://127.0.0.1:${REIMS_INSTALLER_PORT}"
 export KIOSK_SCRIPT="$(cd "${SCRIPT_DIR}/../.." && pwd)/scripts/panel-kiosk.py"
 
@@ -23,8 +24,10 @@ if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
   fi
 fi
 
-# Garante seatd/udev prontos e aguarda um dispositivo DRM (/dev/dri/card*) aparecer
+# Garante dbus, seatd e udev prontos (e aguarda /dev/dri/card*)
+systemctl start dbus >/dev/null 2>&1 || true
 systemctl start seatd >/dev/null 2>&1 || true
+udevadm trigger --subsystem-match=drm >/dev/null 2>&1 || true
 udevadm settle --timeout=5 >/dev/null 2>&1 || true
 for _ in $(seq 1 25); do
   if compgen -G "/dev/dri/card*" >/dev/null; then
@@ -60,10 +63,31 @@ input type:touchpad {
 }
 exec sh -c 'REIMS_PANEL_URL="${KIOSK_URL}" python3 "${KIOSK_SCRIPT}"; swaymsg exit'
 EOF
-  sway --unsupported-gpu -c "${TMP_CFG}" \
-    || WLR_RENDERER=pixman sway --unsupported-gpu -c "${TMP_CFG}" \
-    || WLR_RENDERER=pixman sway -c "${TMP_CFG}"
+
+  SWAY_LOG="/tmp/reims-sway.log"
+  OK=0
+  if sway --unsupported-gpu -c "${TMP_CFG}" 2>&1 | tee "${SWAY_LOG}"; then
+    OK=1
+  elif LIBSEAT_BACKEND=builtin WLR_RENDERER=pixman sway --unsupported-gpu -c "${TMP_CFG}" 2>&1 | tee -a "${SWAY_LOG}"; then
+    OK=1
+  elif LIBSEAT_BACKEND=seatd WLR_RENDERER=pixman sway --unsupported-gpu -c "${TMP_CFG}" 2>&1 | tee -a "${SWAY_LOG}"; then
+    OK=1
+  fi
   rm -f "${TMP_CFG}"
+
+  if [[ "${OK}" -ne 1 ]]; then
+    echo ""
+    echo "================================================================"
+    echo " AVISO: Nao foi possivel iniciar o Sway automaticamente."
+    echo " Voce esta em um terminal root funcional."
+    echo " Diagnostico rapido:"
+    ls -la /dev/dri 2>&1 || true
+    lspci -nnk | grep -A2 -E 'VGA|3D|Display' 2>&1 || true
+    echo " Log completo do Sway: ${SWAY_LOG}"
+    echo " Para tentar novamente: bash /opt/reimsbox/iso/live-installer/launch-installer.sh"
+    echo "================================================================"
+    exit 1
+  fi
 else
   REIMS_PANEL_URL="${KIOSK_URL}" python3 "${KIOSK_SCRIPT}"
 fi
