@@ -594,6 +594,20 @@ class TestBrightnessScript(unittest.TestCase):
             with patch.object(app, "POWER_SUPPLY_DIR", ps):
                 self.assertEqual(app.get_battery_info()["power_watts"], 8.8)
 
+    def test_parse_bt_sharing_status(self) -> None:
+        raw_off = (
+            "The Bluetooth sharing service is not installed: reims-ctl bluetooth-sharing install installs it. "
+            "AirDrop: AirDrop for VMs is off for now while this computer uses its Wi-Fi card."
+        )
+        installed, airdrop = app.parse_bt_sharing_status(raw_off)
+        self.assertIs(installed, False)
+        self.assertIn("off for now", airdrop)
+
+        raw_on = "The Bluetooth sharing service is installed and running. AirDrop: ready."
+        installed2, airdrop2 = app.parse_bt_sharing_status(raw_on)
+        self.assertIs(installed2, True)
+        self.assertEqual(airdrop2, "ready.")
+
 
 if __name__ == "__main__":
     unittest.main()

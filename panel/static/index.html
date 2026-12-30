@@ -751,8 +751,15 @@
               <select id="wlVmSelect" style="flex:1" onchange="loadVmWireless()"></select>
               <button class="btn sm" onclick="withLoading(this, installBtSharing)">Instalar BT/AirDrop</button>
             </div>
+            <div class="progress-well" id="wlDetailsBox" style="display:none;margin-bottom:10px;font-size:.77rem;line-height:1.45">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px">
+                <span style="color:var(--text-2);font-weight:560">Bluetooth sharing</span>
+                <span class="mini-badge" id="wlBtBadge">-</span>
+              </div>
+              <div id="wlAirDropTxt" style="color:var(--muted)"></div>
+            </div>
             <div class="note" style="font-size:.78rem;color:var(--muted)" id="wlNoteTxt">
-              Requer a VM desligada. Suporte nativo no <code>reims-ctl</code> para <strong>macOS 15.8.5, 26.6.2 e 26.7.2</strong> (Wi-Fi + Bluetooth + AirDrop).
+              Requer a VM desligada. Suporte nativo no <code>reims-ctl</code> para <strong>macOS 15.7.9–15.8.5</strong> e <strong>26.6.1–26.7.5</strong>. Sem <code>--wireless</code>, a internet chega como Ethernet NAT (<code>10.0.2.x</code>).
             </div>
           </div>
 

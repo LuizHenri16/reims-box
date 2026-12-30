@@ -750,6 +750,27 @@ async function loadVmWireless() {
     st.textContent = currentWirelessEnabled
       ? `Ativo em '${vm}' (Wi-Fi/BT compartilhados)`
       : `Desativado em '${vm}' (Ethernet NAT padrão)`;
+    const detBox = document.getElementById('wlDetailsBox');
+    const btBadge = document.getElementById('wlBtBadge');
+    const adTxt = document.getElementById('wlAirDropTxt');
+    if (detBox && btBadge && adTxt) {
+      if (d.bt_installed === true || d.bt_installed === false || d.airdrop_status) {
+        detBox.style.display = 'block';
+        if (d.bt_installed === true) {
+          btBadge.className = 'mini-badge ok';
+          btBadge.textContent = 'Instalado';
+        } else if (d.bt_installed === false) {
+          btBadge.className = 'mini-badge';
+          btBadge.textContent = 'Não instalado';
+        } else {
+          btBadge.className = 'mini-badge';
+          btBadge.textContent = 'Verificando';
+        }
+        adTxt.textContent = d.airdrop_status ? `AirDrop: ${d.airdrop_status}` : '';
+      } else {
+        detBox.style.display = 'none';
+      }
+    }
   } catch (e) {
     st.textContent = 'Não foi possível verificar Wireless.';
   }
