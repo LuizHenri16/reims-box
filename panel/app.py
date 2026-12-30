@@ -54,6 +54,7 @@ VK_ICD_FILE = CFG_DIR / "vulkan-icd"
 DISPLAY_CFG_FILE = CFG_DIR / "display.json"
 SETUP_STATE_FILE = Path("/var/lib/reimsbox/state.json")
 SETUP_STAGES_DIR = Path("/var/lib/reimsbox/stages")
+BACKLIGHT_DIR = Path("/sys/class/backlight")
 FIRSTBOOT_DONE_MARKER = Path("/var/lib/reims-book-firstboot.done")
 FIRSTBOOT_FAILED_MARKER = Path("/var/lib/reims-book-firstboot.failed")
 FIRSTBOOT_LOG_FILE = Path("/var/log/reims-book-firstboot.log")
@@ -280,11 +281,11 @@ def build_apps_catalog(host_hdr: str, bat_present: bool) -> list[dict[str, Any]]
         {
             "id": "reimsbox-battery",
             "name": "ReimsBox Battery",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "platform": "macOS 13+",
             "badge": "Notebook" if bat_present else "Oculta em desktop",
             "available_for_host": bat_present,
-            "desc": "Indicador nativo na barra de menus do macOS (Swift + SF Symbols) com %, saúde, limite de carga (80/85/100%) e perfil térmico. Se oculta automaticamente em desktops sem bateria.",
+            "desc": "Indicador nativo na barra de menus do macOS (Swift + SF Symbols) com %, saúde, limite de carga (80/85/100%), perfil térmico e slider de brilho físico do notebook. Se oculta automaticamente em desktops sem bateria.",
             "install_cmd": f"curl -fsSL http://{host_hdr}/api/apps/battery/install.sh | bash",
             "download_url": "/api/apps/battery/install.sh",
         },
@@ -377,6 +378,68 @@ def get_setup_state() -> dict[str, Any]:
         "log_tail": log_tail,
         "stages": stages,
     }
+
+
+def _find_backlight_device() -> tuple[str, Path, Path] | None:
+    if not BACKLIGHT_DIR.is_dir():
+        return None
+    candidates: list[tuple[int, str, Path, Path]] = []
+    for d in sorted(BACKLIGHT_DIR.iterdir()):
+        br = d / "brightness"
+        mx = d / "max_brightness"
+        if not (br.is_file() and mx.is_file()):
+            continue
+        try:
+            kind = (d / "type").read_text(encoding="utf-8", errors="ignore").strip().lower() if (d / "type").is_file() else ""
+        except OSError:
+            kind = ""
+        prio = 0 if kind == "raw" else (1 if kind == "firmware" else 2)
+        candidates.append((prio, d.name, br, mx))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda t: (t[0], t[1]))
+    _, name, br, mx = candidates[0]
+    return name, br, mx
+
+
+def get_brightness_info() -> dict[str, Any]:
+    dev = _find_backlight_device()
+    if not dev:
+        return {"present": False}
+    name, br, mx = dev
+    try:
+        max_b = int(mx.read_text(encoding="utf-8").strip())
+        cur_b = int(br.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return {"present": False}
+    if max_b <= 0:
+        return {"present": False}
+    pct = max(0, min(100, int(round((cur_b / max_b) * 100))))
+    return {"present": True, "device": name, "pct": pct}
+
+
+def set_brightness_pct(pct: int) -> tuple[bool, int, str]:
+    dev = _find_backlight_device()
+    if not dev:
+        return False, 400, "Controle de brilho físico não exposto por este hardware."
+    _, br, mx = dev
+    clamped = max(5, min(100, int(pct)))
+    try:
+        max_b = int(mx.read_text(encoding="utf-8").strip())
+        if max_b <= 0:
+            return False, 400, "max_brightness inválido."
+        target = max(1, min(max_b, int(round(max_b * (clamped / 100.0)))))
+        br.write_text(f"{target}\n", encoding="utf-8")
+        return True, 200, str(int(round((target / max_b) * 100)))
+    except PermissionError:
+        script = Path(__file__).resolve().parent.parent / "scripts" / "brightness-control.sh"
+        if script.is_file():
+            res = subprocess.run(["bash", str(script), "set", str(clamped)], env=ENV, capture_output=True, text=True, timeout=4, check=False)
+            if res.returncode == 0:
+                return True, 200, (res.stdout.strip() or str(clamped))
+        return False, 403, "Sem permissão de brilho. Rode reimsbox repair no host."
+    except OSError as exc:
+        return False, 500, str(exc)
 
 
 def get_host_health() -> list[dict[str, Any]]:
@@ -2772,11 +2835,16 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.send_json(get_vm_wireless_info(vm))
             return
 
+        if path == "/api/brightness":
+            self.send_json(get_brightness_info())
+            return
+
         if path == "/api/battery":
             self.send_json(
                 {
                     "battery": get_battery_info(),
                     "thermal": get_thermal_info(),
+                    "brightness": get_brightness_info(),
                     "host_model": get_host_model(),
                 }
             )
@@ -3116,6 +3184,19 @@ echo "ReimsBox Battery instalado/atualizado na barra de menus!"
                 self.wfile.write(raw)
                 return
             self.send_json({"ok": True, "pin_enabled": False})
+            return
+
+        if path == "/api/brightness":
+            try:
+                pct = int(body.get("pct", 50))
+            except (TypeError, ValueError):
+                self.send_json({"error": "Valor de brilho inválido"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            ok, code, info = set_brightness_pct(pct)
+            if not ok:
+                self.send_json({"error": info}, status=HTTPStatus(code))
+                return
+            self.send_json({"ok": True, "pct": int(info) if info.isdigit() else max(5, min(100, pct))})
             return
 
         if path == "/api/power/profile":

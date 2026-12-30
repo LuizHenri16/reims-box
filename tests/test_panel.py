@@ -497,5 +497,64 @@ class TestReimsEngineInfo(unittest.TestCase):
             self.assertEqual(missing["active_mode"], "missing")
 
 
+class TestBrightnessScript(unittest.TestCase):
+    def test_brightness_up_down_floor_and_raw_priority(self) -> None:
+        import os
+        import subprocess
+
+        script = ROOT / "scripts" / "brightness-control.sh"
+        with tempfile.TemporaryDirectory() as td:
+            bl_root = Path(td)
+            fw = bl_root / "acpi_video0"
+            fw.mkdir()
+            (fw / "type").write_text("firmware\n", encoding="utf-8")
+            (fw / "max_brightness").write_text("100\n", encoding="utf-8")
+            (fw / "brightness").write_text("50\n", encoding="utf-8")
+
+            raw = bl_root / "intel_backlight"
+            raw.mkdir()
+            (raw / "type").write_text("raw\n", encoding="utf-8")
+            (raw / "max_brightness").write_text("1000\n", encoding="utf-8")
+            (raw / "brightness").write_text("500\n", encoding="utf-8")
+
+            env = os.environ.copy()
+            env["REIMS_BACKLIGHT_DIR"] = str(bl_root)
+
+            r_get = subprocess.run(["bash", str(script), "get"], env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(r_get.stdout.strip(), "50")
+
+            r_up = subprocess.run(["bash", str(script), "up", "10"], env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(r_up.stdout.strip(), "60")
+            self.assertEqual((raw / "brightness").read_text(encoding="utf-8").strip(), "600")
+            self.assertEqual((fw / "brightness").read_text(encoding="utf-8").strip(), "50")
+
+            # Nao deixa apagar a tela abaixo de 5%
+            r_set = subprocess.run(["bash", str(script), "set", "1"], env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(r_set.stdout.strip(), "5")
+            self.assertEqual((raw / "brightness").read_text(encoding="utf-8").strip(), "50")
+
+    def test_panel_brightness_api_helpers(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bl_root = Path(td)
+            raw = bl_root / "intel_backlight"
+            raw.mkdir()
+            (raw / "type").write_text("raw\n", encoding="utf-8")
+            (raw / "max_brightness").write_text("1000\n", encoding="utf-8")
+            (raw / "brightness").write_text("400\n", encoding="utf-8")
+            with patch.object(app, "BACKLIGHT_DIR", bl_root):
+                info = app.get_brightness_info()
+                self.assertTrue(info["present"])
+                self.assertEqual(info["device"], "intel_backlight")
+                self.assertEqual(info["pct"], 40)
+                ok, code, out = app.set_brightness_pct(2)
+                self.assertTrue(ok)
+                self.assertEqual(code, 200)
+                self.assertEqual(out, "5")
+                self.assertEqual((raw / "brightness").read_text(encoding="utf-8").strip(), "50")
+
+            with patch.object(app, "BACKLIGHT_DIR", bl_root / "missing"):
+                self.assertFalse(app.get_brightness_info()["present"])
+
+
 if __name__ == "__main__":
     unittest.main()

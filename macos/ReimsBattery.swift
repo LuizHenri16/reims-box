@@ -17,9 +17,16 @@ struct ThermalInfo: Decodable {
     let choices: [String]?
 }
 
+struct BrightnessInfo: Decodable {
+    let present: Bool
+    let device: String?
+    let pct: Int?
+}
+
 struct BatteryResponse: Decodable {
     let battery: BatteryInfo
     let thermal: ThermalInfo?
+    let brightness: BrightnessInfo?
     let host_model: String?
 }
 
@@ -28,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var timer: Timer?
     private var baseURL: String = "http://10.0.2.2:8088"
     private var lastResponse: BatteryResponse?
+    private var brightnessLabel: NSTextField?
+    private var brightnessTimer: Timer?
+    private var pendingBrightness: Int?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -232,6 +242,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(disabledItem("Ventoinha: \(rpm) RPM"))
         }
 
+        if let br = res.brightness, br.present {
+            menu.addItem(.separator())
+            menu.addItem(makeBrightnessItem(pct: br.pct ?? 50))
+        }
+
         if bat.charge_limit != nil {
             menu.addItem(.separator())
             menu.addItem(disabledItem("Limite de carga"))
@@ -283,16 +298,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return m
     }
 
-    private func postJSON(_ path: String, payload: [String: Any]) {
-        guard let url = URL(string: "\(baseURL)\(path)"),
-              let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+    private func makeBrightnessItem(pct: Int) -> NSMenuItem {
+        let clamped = max(5, min(100, pct))
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 236, height: 50))
+
+        let iconView = NSImageView(frame: NSRect(x: 14, y: 27, width: 14, height: 14))
+        if let sym = NSImage(systemSymbolName: "sun.max.fill", accessibilityDescription: "Brilho") {
+            sym.isTemplate = true
+            iconView.image = sym
+        }
+        iconView.contentTintColor = .secondaryLabelColor
+        view.addSubview(iconView)
+
+        let titleLbl = NSTextField(labelWithString: "Brilho")
+        titleLbl.frame = NSRect(x: 32, y: 26, width: 120, height: 16)
+        titleLbl.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        titleLbl.textColor = .labelColor
+        view.addSubview(titleLbl)
+
+        let valLbl = NSTextField(labelWithString: "\(clamped)%")
+        valLbl.frame = NSRect(x: 170, y: 26, width: 52, height: 16)
+        valLbl.alignment = .right
+        valLbl.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        valLbl.textColor = .secondaryLabelColor
+        view.addSubview(valLbl)
+        self.brightnessLabel = valLbl
+
+        let slider = NSSlider(value: Double(clamped), minValue: 5.0, maxValue: 100.0, target: self, action: #selector(brightnessChanged(_:)))
+        slider.frame = NSRect(x: 14, y: 6, width: 208, height: 18)
+        slider.isContinuous = true
+        view.addSubview(slider)
+
+        let item = NSMenuItem()
+        item.view = view
+        return item
+    }
+
+    @objc private func brightnessChanged(_ sender: NSSlider) {
+        let pct = max(5, min(100, Int(sender.doubleValue.rounded())))
+        brightnessLabel?.stringValue = "\(pct)%"
+        pendingBrightness = pct
+        brightnessTimer?.invalidate()
+        brightnessTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self] _ in
+            guard let self = self, let val = self.pendingBrightness else { return }
+            self.pendingBrightness = nil
+            self.postJSON("/api/brightness", payload: ["pct": val], refreshAfter: false)
+        }
+    }
+
+    private func postJSON(_ path: String, payload: [String: Any], refreshAfter: Bool = true) {
+        let targetURL = "\(baseURL)\(path)"
+        guard let url = URL(string: targetURL),
+              let body = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonStr = String(data: body, encoding: .utf8) else { return }
         var req = URLRequest(url: url, timeoutInterval: 5.0)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
-        URLSession.shared.dataTask(with: req) { [weak self] _, _, _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                self?.refresh()
+        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+            guard let self = self else { return }
+            let ok = (err == nil && (resp as? HTTPURLResponse)?.statusCode == 200)
+            if ok {
+                if refreshAfter {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.refresh() }
+                }
+                return
+            }
+            // Fallback via /usr/bin/curl para contornar bloqueio Local Network / ATS do macOS 15+
+            DispatchQueue.global(qos: .utility).async {
+                let task = Process()
+                task.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+                task.arguments = ["-fsS", "-m", "4", "-X", "POST", "-H", "Content-Type: application/json", "-d", jsonStr, targetURL]
+                task.standardOutput = FileHandle.nullDevice
+                task.standardError = FileHandle.nullDevice
+                try? task.run()
+                task.waitUntilExit()
+                if refreshAfter {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.refresh() }
+                }
             }
         }.resume()
     }

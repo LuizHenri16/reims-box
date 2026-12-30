@@ -15,6 +15,8 @@ set -euo pipefail
 #   ./scripts/configure-display.sh --ensure-hz
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BRIGHTNESS_SCRIPT="${SCRIPT_DIR}/brightness-control.sh"
 CFG_FILE="${HOME}/.config/reims-book/display.json"
 SWAY_CFG_FILE="${HOME}/.config/sway/config"
 RC_FILE="${HOME}/.config/labwc/rc.xml"
@@ -259,6 +261,8 @@ for_window [class=".*"] border none
 
 # Todos os atalhos (Cmd+Tab, Option+Tab, XF86Audio*, etc.) vao direto para o macOS.
 # Atalhos reservados do host:
+bindsym --locked XF86MonBrightnessUp exec bash "${BRIGHTNESS_SCRIPT}" up
+bindsym --locked XF86MonBrightnessDown exec bash "${BRIGHTNESS_SCRIPT}" down
 bindsym Control+Mod1+Tab focus next
 bindsym Control+Mod1+Shift+Tab focus prev
 bindsym Control+Mod1+Shift+q exit
@@ -278,7 +282,7 @@ EOF
       RC_MARKER="ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\""
     fi
 
-    if [[ ! -f "${RC_FILE}" ]] || ! grep -q "${RC_MARKER}" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null || ! grep -q 'key="C-A-Tab"' "${RC_FILE}" 2>/dev/null; then
+    if [[ ! -f "${RC_FILE}" ]] || ! grep -q "${RC_MARKER}" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null || ! grep -q 'key="C-A-Tab"' "${RC_FILE}" 2>/dev/null || ! grep -q "brightness-control.sh" "${RC_FILE}" 2>/dev/null; then
       cat > "${RC_FILE}" <<EOF
 <?xml version="1.0"?>
 <labwc_config>
@@ -310,13 +314,13 @@ ${WINDOW_RULE_BLOCK}
     <!-- Atalho seguro do host para alternar telas da VM se desconectar monitor externo -->
     <keybind key="C-A-Tab"><action name="NextWindow" /></keybind>
     <keybind key="C-A-S-Tab"><action name="PreviousWindow" /></keybind>
-    <!-- Libera teclas de volume e brilho para passar direto ao macOS -->
+    <!-- Libera teclas de volume para o macOS e controla brilho fisico no host -->
     <keybind key="XF86AudioRaiseVolume"><action name="None" /></keybind>
     <keybind key="XF86AudioLowerVolume"><action name="None" /></keybind>
     <keybind key="XF86AudioMute"><action name="None" /></keybind>
     <keybind key="XF86AudioMicMute"><action name="None" /></keybind>
-    <keybind key="XF86MonBrightnessUp"><action name="None" /></keybind>
-    <keybind key="XF86MonBrightnessDown"><action name="None" /></keybind>
+    <keybind key="XF86MonBrightnessUp"><action name="Execute" command="bash ${BRIGHTNESS_SCRIPT} up" /></keybind>
+    <keybind key="XF86MonBrightnessDown"><action name="Execute" command="bash ${BRIGHTNESS_SCRIPT} down" /></keybind>
     <repeatRate>35</repeatRate>
     <repeatDelay>400</repeatDelay>
   </keyboard>
