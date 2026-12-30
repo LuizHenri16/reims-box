@@ -1,7 +1,15 @@
 # Changelog — ReimsBox
 
 ## [Unreleased]
+
+## v1.2.0 — 2026-12-30
+Grande salto de identidade visual (**macOS Tahoe Liquid Glass**), **ISO Live Visual**, compositor **Sway**, gerenciamento multi-monitor, modo bateria automático, backup/restore portável, HTTPS e melhorias em todo o fluxo.
+
 ### Adicionado
+- **ISO Live Visual Tahoe (`iso/build-live-iso.sh`, `iso/live-installer/`):** instalador gráfico próprio em **Sway + WebKitGTK kiosk** com barra visual de partições, 3 modos (**Espaço vazio / Dual-Boot seguro**, **Disco inteiro**, **Manual + GParted**), escolha prévia do macOS (Sequoia/Tahoe) e suporte a `reims-vgpu` offline (`#37`, `#42`).
+- **Identidade visual Tahoe Glass (`assets/logo.svg`, `assets/banner.svg`, `iso/reims-installer-assets.py`, `scripts/generate-refind-assets.py`):** cubo em camadas adotado no painel, instalador e temas de boot (`#38`).
+- **Backup/Restore portável de VM, telemetria dedicada de GPU/ventoinha e HTTPS `8443` (`panel/backup.py`, `panel/security.py`, `panel/telemetry.py`):** `#36`.
+- **Gestos nativos de touchpad (`evdev` / `input` + `SDL_VIDEO_DRIVER=wayland`):** `#40`, `#41`.
 - **Acesso Rápido na Rede / Port-Forward em 1 clique (`GET/POST /api/vm/forwards`):** novo card na aba **Sistema** com toggles nativos para **Deskflow (`24800`)**, **LocalSend (`53317` TCP/UDP)** e **SMB (`1445 → 445`)** via `reims-ctl set --forward`, preservando regras customizadas existentes e exibindo o endereço IP pronto com botão **Copiar** (sem túnel SSH).
 - **Visual do painel estilo macOS Tahoe / Liquid Glass (`panel/static/style.css`, `panel/static/index.html`):** sidebar flutuante em vidro translúcido (sem *traffic lights*, mantendo apenas a logo), fundo atmosférico oceânico/aurora, cards e modais com cantos amplos (`22–26px`) e brilho especular de borda, botões/cápsulas *pill*, *switches* e *sliders* com knob oval icônicos do Tahoe e dock flutuante no mobile.
 - **Consumo instantâneo (W) no `ReimsBoxBattery.app` v1.2.0 (`panel/app.py`, `macos/ReimsBattery.swift`):** `get_battery_info()` expõe `power_watts` (via `power_now` ou `voltage_now × current_now`), exibido no menu (`Consumo` / `Carregando`) com toggle opcional **Mostrar W na barra** persistido em `UserDefaults`.

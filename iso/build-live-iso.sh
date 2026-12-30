@@ -39,7 +39,7 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
-WORK_DIR="$(mktemp -d /tmp/reimsbox-live.XXXXXX)"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/reimsbox-live.XXXXXX")"
 CHROOT_DIR="${WORK_DIR}/chroot"
 ISO_DIR="${WORK_DIR}/iso"
 
