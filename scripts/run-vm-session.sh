@@ -133,6 +133,9 @@ cleanup() {
     set_cpu_epp "${ORIG_EPP}"
   fi
   rm -f "${PID_LOG}"
+  if [[ -n "${SLEEP_FLAG:-}" ]]; then
+    rm -f "${SLEEP_FLAG}"
+  fi
 }
 trap cleanup EXIT
 
@@ -156,7 +159,8 @@ if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1; then
       swayidle -w \
         timeout "${SECS}" "touch '${SLEEP_FLAG}' && (swaymsg 'output * power off' || swaymsg 'output * dpms off')" \
         resume "rm -f '${SLEEP_FLAG}' && (swaymsg 'output * power on' || swaymsg 'output * dpms on') && sleep 1 && bash '${SCRIPT_DIR}/configure-display.sh' --apply-hz" \
-        before-sleep "touch '${SLEEP_FLAG}' && (swaymsg 'output * power off' || swaymsg 'output * dpms off')" >> "${SESSION_LOG}" 2>&1 &
+        before-sleep "touch '${SLEEP_FLAG}' && (swaymsg 'output * power off' || swaymsg 'output * dpms off')" \
+        after-resume "rm -f '${SLEEP_FLAG}' && (swaymsg 'output * power on' || swaymsg 'output * dpms on') && sleep 1 && bash '${SCRIPT_DIR}/configure-display.sh' --apply-hz" >> "${SESSION_LOG}" 2>&1 &
       IDLE_PID="$!"
     elif command -v wlopm >/dev/null 2>&1; then
       echo "==> swayidle (wlopm) ativo: desligar tela apos ${MINS} min (${SECS}s)" >> "${SESSION_LOG}"
