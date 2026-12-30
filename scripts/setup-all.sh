@@ -76,9 +76,11 @@ fi
 
 # 2. Audio (PipeWire / WirePlumber / pulseaudio-utils / grupo audio)
 ensure_audio() {
-  if getent group audio >/dev/null 2>&1; then
-    sudo usermod -aG audio "${USER}" 2>/dev/null || true
-  fi
+  for grp in audio input; do
+    if getent group "${grp}" >/dev/null 2>&1; then
+      sudo usermod -aG "${grp}" "${USER}" 2>/dev/null || true
+    fi
+  done
   mkdir -p "${HOME}/.config/pipewire/pipewire.conf.d"
   if [[ ! -f "${HOME}/.config/pipewire/pipewire.conf.d/10-reimsbox-lowlatency.conf" ]]; then
     cat > "${HOME}/.config/pipewire/pipewire.conf.d/10-reimsbox-lowlatency.conf" <<'EOF'
