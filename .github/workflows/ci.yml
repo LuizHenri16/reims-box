@@ -11,28 +11,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Check bash syntax
         run: |
-          find . -name "*.sh" -type f -print0 | xargs -0 -n1 bash -n
+          find . -name "*.sh" -not -path "./.git/*" -type f -print0 | xargs -0 -n1 bash -n
+
+      - name: Run ShellCheck
+        run: |
+          find . -name "*.sh" -not -path "./.git/*" -type f -print0 | xargs -0 shellcheck -s bash -S error
 
       - name: Check Python syntax
         run: |
-          python3 -m py_compile \
-            panel/app.py \
-            panel/backup.py \
-            panel/security.py \
-            panel/telemetry.py \
-            scripts/reimsbox-cli.py \
-            scripts/panel-kiosk.py \
-            scripts/generate-refind-assets.py \
-            iso/reims-installer-assets.py \
-            iso/live-installer/disk_planner.py \
-            iso/live-installer/installer_exec.py \
-            iso/live-installer/server.py \
-            tests/test_panel.py \
-            tests/test_live_installer.py
+          find . -name "*.py" -not -path "./.git/*" -type f -print0 | xargs -0 python3 -m py_compile
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check panel/static/app.js
+          node --check iso/live-installer/static/app.js
 
       - name: Run Python unit tests
         run: |
@@ -68,9 +64,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Compile ReimsBattery.swift
+      - name: Compile macOS Menu Bar Apps (ReimsBattery & ReimsQuickControl)
         run: |
           swiftc -O -framework Cocoa macos/ReimsBattery.swift -o /tmp/ReimsBoxBattery
-          ls -lh /tmp/ReimsBoxBattery
+          swiftc -O -framework Cocoa macos/ReimsQuickControl.swift -o /tmp/ReimsBoxQuickControl
+          ls -lh /tmp/ReimsBoxBattery /tmp/ReimsBoxQuickControl

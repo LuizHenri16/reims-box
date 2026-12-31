@@ -136,7 +136,8 @@ def _install_reimsbox_payload(
     emit: Callable[[str], None],
     dry_run: bool,
 ) -> None:
-    dst_proj = target / "home" / username / "reims-book"
+    dst_proj = target / "home" / username / "reims-box"
+    legacy_link = target / "home" / username / "reims-book"
     if dry_run:
         emit(f"[dry-run] copiar payload ReimsBox de {payload_dir} -> {dst_proj}")
         emit(f"[dry-run] salvar escolha macOS em {target / REIMS_CHOICE_REL}")
@@ -145,6 +146,11 @@ def _install_reimsbox_payload(
     if payload_dir.is_dir():
         dst_proj.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(payload_dir, dst_proj, dirs_exist_ok=True)
+        if not legacy_link.exists():
+            try:
+                legacy_link.symlink_to("reims-box")
+            except OSError:
+                pass
 
     # Bundle offline reims-ctl tarball if present in live medium
     offline_dir = Path("/run/live/medium/reimsbox-offline")
@@ -180,7 +186,7 @@ def _install_reimsbox_payload(
         encoding="utf-8",
     )
 
-    _run(["chroot", str(target), "chown", "-R", f"{username}:{username}", f"/home/{username}/reims-book"], emit, dry_run)
+    _run(["chroot", str(target), "chown", "-R", f"{username}:{username}", f"/home/{username}"], emit, dry_run)
 
 
 def execute_install_plan(

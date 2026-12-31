@@ -1,0 +1,25 @@
+name: "Feature Request"
+description: "Sugerir uma nova funcionalidade ou melhoria para o ReimsBox"
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Qual necessidade ou problema essa melhoria resolve?"
+      placeholder: "Ex.: gostaria de..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Solução sugerida"
+      placeholder: "Descreva como imagina a experiência no painel, CLI, sessão Sway ou app macOS."
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: "Contexto adicional"
+    validations:
+      required: false

@@ -5,6 +5,11 @@ set -euo pipefail
 # Se estiver em um TTY puro (sem Wayland/X11), usa 'sway' (com fallback para 'labwc'/'cage').
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${SCRIPT_DIR}/lib-paths.sh" ]]; then
+  # shellcheck source=scripts/lib-paths.sh
+  source "${SCRIPT_DIR}/lib-paths.sh"
+  reims_init_paths
+fi
 if [[ -f "${SCRIPT_DIR}/lib-session.sh" ]]; then
   # shellcheck source=/dev/null
   source "${SCRIPT_DIR}/lib-session.sh"
@@ -26,7 +31,7 @@ else
   export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-20}"
 fi
 VM_NAME="${1:-mac}"
-VK_ICD_FILE="${HOME}/.config/reims-book/vulkan-icd"
+VK_ICD_FILE="$(reims_cfg_file vulkan-icd 2>/dev/null || echo "${HOME}/.config/reims-box/vulkan-icd")"
 
 # Se o usuario escolheu uma GPU Vulkan especifica (ex.: RTX 4060 em PC multi-GPU)
 if [[ -f "${VK_ICD_FILE}" ]]; then

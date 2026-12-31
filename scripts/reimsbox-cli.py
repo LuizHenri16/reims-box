@@ -25,9 +25,14 @@ except ImportError:  # pragma: no cover
 
 HOME = Path.home()
 SCRIPT_DIR = Path(__file__).resolve().parent
+_PANEL_DIR = str(SCRIPT_DIR.parent / "panel")
+if _PANEL_DIR not in sys.path:
+    sys.path.insert(0, _PANEL_DIR)
+import paths as reims_paths  # noqa: E402
+
 VMS_DIR = HOME / ".local" / "share" / "reims-ctl" / "vms"
-CFG_DIR = HOME / ".config" / "reims-book"
-STATE_DIR = HOME / ".local" / "state" / "reims-book"
+CFG_DIR = reims_paths.resolve_cfg_dir(HOME)
+STATE_DIR = reims_paths.resolve_state_dir(HOME)
 AUTOSTART_FLAG = CFG_DIR / "autostart"
 AUTOSTART_VM_FILE = CFG_DIR / "autostart-vm"
 AUTO_CLI_FLAG = CFG_DIR / "auto-cli"

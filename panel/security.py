@@ -211,6 +211,7 @@ def load_security_cfg(cfg_file: Path) -> dict[str, Any]:
         "https_enabled": False,
         "https_port": DEFAULT_HTTPS_PORT,
         "http_local_only": True,
+        "require_lan_auth": True,
     }
     if not cfg_file.exists():
         return defaults
@@ -224,10 +225,31 @@ def load_security_cfg(cfg_file: Path) -> dict[str, Any]:
                 "https_enabled": bool(raw.get("https_enabled", False)),
                 "https_port": port,
                 "http_local_only": bool(raw.get("http_local_only", True)),
+                "require_lan_auth": bool(raw.get("require_lan_auth", True)),
             }
     except (OSError, ValueError, TypeError):
         pass
     return defaults
+
+
+def is_request_authorized(
+    auth_store: AuthStore,
+    sid: str,
+    client_ip: str,
+    require_lan_auth: bool = True,
+) -> tuple[bool, bool]:
+    """Return (authorized, setup_required).
+
+    - When auth is enabled: valid session cookie is required for everyone.
+    - When auth is not yet configured:
+      - loopback / QEMU VM NAT (10.0.2.x) is allowed (keeps local kiosk & macOS menubar apps working).
+      - external LAN IPs are blocked with setup_required=True when require_lan_auth is True.
+    """
+    if auth_store.is_enabled():
+        return auth_store.is_valid_session(sid), False
+    if is_local_or_vm_ip(client_ip) or not require_lan_auth:
+        return True, False
+    return False, True
 
 
 def save_security_cfg(cfg_file: Path, cfg: dict[str, Any]) -> None:

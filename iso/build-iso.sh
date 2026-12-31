@@ -38,13 +38,13 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> [1/5] Preparando payload do ReimsBox..."
-mkdir -p "${WORK_DIR}/reims-book/iso" "${WORK_DIR}/reims-firstboot" "${WORK_DIR}/boot/grub/themes/reimsbox" "${WORK_DIR}/isolinux"
-cp -a "${PROJECT_DIR}/install.sh" "${PROJECT_DIR}/README.md" "${PROJECT_DIR}/scripts" "${PROJECT_DIR}/panel" "${WORK_DIR}/reims-book/"
-cp "${SCRIPT_DIR}/reims-installer-assets.py" "${WORK_DIR}/reims-book/iso/reims-installer-assets.py"
+mkdir -p "${WORK_DIR}/reims-box/iso" "${WORK_DIR}/reims-firstboot" "${WORK_DIR}/boot/grub/themes/reimsbox" "${WORK_DIR}/isolinux"
+cp -a "${PROJECT_DIR}/install.sh" "${PROJECT_DIR}/README.md" "${PROJECT_DIR}/scripts" "${PROJECT_DIR}/panel" "${WORK_DIR}/reims-box/"
+cp "${SCRIPT_DIR}/reims-installer-assets.py" "${WORK_DIR}/reims-box/iso/reims-installer-assets.py"
 cp "${SCRIPT_DIR}/reims-firstboot.sh" "${WORK_DIR}/reims-firstboot/reims-firstboot.sh"
 cp "${SCRIPT_DIR}/reims-firstboot.service" "${WORK_DIR}/reims-firstboot/reims-firstboot.service"
 cp "${SCRIPT_DIR}/preseed.cfg" "${WORK_DIR}/preseed.cfg"
-chmod +x "${WORK_DIR}/reims-book/install.sh" "${WORK_DIR}/reims-book/scripts/"*.sh "${WORK_DIR}/reims-firstboot/reims-firstboot.sh"
+chmod +x "${WORK_DIR}/reims-box/install.sh" "${WORK_DIR}/reims-box/scripts/"*.sh "${WORK_DIR}/reims-firstboot/reims-firstboot.sh"
 
 HAS_THEME=0
 if command -v python3 >/dev/null 2>&1 && [[ -f "${SCRIPT_DIR}/reims-installer-assets.py" ]]; then
@@ -146,7 +146,7 @@ echo "==> [5/5] Gerando ISO hibrida bootavel: ${OUTPUT_ISO}"
 rm -f "${OUTPUT_ISO}"
 MAP_ARGS=(
   -map "${WORK_DIR}/preseed.cfg" /preseed.cfg
-  -map "${WORK_DIR}/reims-book" /reims-book
+  -map "${WORK_DIR}/reims-box" /reims-box
   -map "${WORK_DIR}/reims-firstboot" /reims-firstboot
 )
 if [[ "${HAS_THEME}" -eq 1 ]]; then

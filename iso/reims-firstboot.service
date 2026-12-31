@@ -1,7 +1,8 @@
 [Unit]
-Description=Reims-Book automatic first-boot setup
+Description=ReimsBox automatic first-boot setup
 After=network-online.target
 Wants=network-online.target
+ConditionPathExists=!/var/lib/reims-box-firstboot.done
 ConditionPathExists=!/var/lib/reims-book-firstboot.done
 
 [Service]

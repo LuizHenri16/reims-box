@@ -150,6 +150,51 @@ function renderAllVms() {
   renderVmList(f, 'vmCards');
 }
 
+let hostTotalRamMib = 0;
+
+function evaluateLocalRamSafety(ramGb) {
+  const vmMib = Math.max(0, Math.round(Number(ramGb || 0) * 1024));
+  if (!hostTotalRamMib || hostTotalRamMib <= 0) return { level: 'ok', message: '' };
+  const remMib = hostTotalRamMib - vmMib;
+  const safeMaxGb = Math.max(2, Math.floor((hostTotalRamMib - 3072) / 1024));
+  const remGbStr = Math.max(0, remMib / 1024).toFixed(1);
+  const totGbStr = (hostTotalRamMib / 1024).toFixed(1);
+  if (remMib < 2048) {
+    return {
+      level: 'danger',
+      message: `<strong>Risco alto de OOM Killer:</strong> ${ramGb} GB na VM deixa apenas ${remGbStr} GB de ${totGbStr} GB para o Debian + buffers Vulkan/udmabuf. Recomendado até <strong>${safeMaxGb} GB</strong>.`
+    };
+  }
+  if (remMib < 3072) {
+    return {
+      level: 'warn',
+      message: `<strong>Atenção de RAM:</strong> ${ramGb} GB na VM deixa ${remGbStr} GB livres no host (abaixo da reserva ideal de 3 GB). Recomendado até <strong>${safeMaxGb} GB</strong> (o zram ajuda em picos).`
+    };
+  }
+  return { level: 'ok', message: '' };
+}
+
+function updateRamSafetyUi(target = 'both') {
+  const pairs = [];
+  if (target === 'create' || target === 'both') pairs.push(['ramGb', 'createRamWarn']);
+  if (target === 'edit' || target === 'both') pairs.push(['editRam', 'editRamWarn']);
+  for (const [inpId, boxId] of pairs) {
+    const inp = document.getElementById(inpId);
+    const box = document.getElementById(boxId);
+    if (!inp || !box) continue;
+    const res = evaluateLocalRamSafety(parseFloat(inp.value) || 0);
+    if (res.level === 'ok') {
+      box.style.display = 'none';
+      box.innerHTML = '';
+    } else {
+      box.style.display = 'flex';
+      box.style.borderColor = res.level === 'danger' ? 'rgba(255,69,58,.55)' : 'rgba(255,159,10,.48)';
+      box.style.background = res.level === 'danger' ? 'rgba(255,69,58,.13)' : 'rgba(255,159,10,.12)';
+      box.innerHTML = `<div>${res.message}</div>`;
+    }
+  }
+}
+
 function openEdit(name) {
   const vm = lastVms.find(v => v.name === name);
   if (!vm) return;
@@ -160,6 +205,7 @@ function openEdit(name) {
   document.getElementById('editRam').value = m ? parseInt(m[0], 10) : 10;
   document.getElementById('editRes').value = vm.resolution || '1920x1080';
   document.getElementById('editBorderless').value = vm.borderless ? 'true' : 'false';
+  updateRamSafetyUi('edit');
   document.getElementById('editBackdrop').classList.add('open');
   loadSnapshots(name);
 }
@@ -426,32 +472,66 @@ async function loadApps() {
     const r = await fetch('/api/apps');
     const d = await r.json();
     const apps = d.apps || [];
+    const targetVm = d.vm || 'mac';
     if (!apps.length) {
       box.innerHTML = '<div class="empty">Nenhum app disponível no momento.</div>';
       return;
     }
     box.innerHTML = apps.map(a => {
       const cmd = String(a.install_cmd || '');
-      const badgeCls = a.available_for_host ? 'mini-badge ok' : 'mini-badge';
+      const isGuide = a.kind === 'guide';
+      const badgeCls = isGuide
+        ? (a.forward_enabled ? 'mini-badge ok' : 'mini-badge')
+        : (a.available_for_host ? 'mini-badge ok' : 'mini-badge');
+      const stepsHtml = Array.isArray(a.steps) && a.steps.length
+        ? `<ol style="margin:0 0 10px 18px;padding:0;font-size:.77rem;color:var(--muted);line-height:1.45">${a.steps.map(s => `<li style="margin-bottom:3px">${esc(s)}</li>`).join('')}</ol>`
+        : '';
+      const addrHtml = a.connect_addr
+        ? `<div class="btn-row" style="margin-bottom:8px;align-items:center"><span style="font-size:.75rem;color:var(--muted)">Endereço:</span><code style="font-size:.76rem">${esc(a.connect_addr)}</code><button class="btn sm" style="min-height:24px;padding:0 9px;font-size:.72rem" onclick="copyText(${JSON.stringify(String(a.connect_addr)).replace(/"/g, '&quot;')}, 'Endereço copiado!')">Copiar IP</button></div>`
+        : '';
+      const fwdBtnHtml = a.forward_preset
+        ? `<button class="btn ${a.forward_enabled ? 'mint' : 'primary'} sm" onclick="withLoading(this, () => toggleAppForward('${esc(a.forward_preset)}', ${a.forward_enabled ? 'false' : 'true'}, '${esc(targetVm)}'))">${a.forward_enabled ? 'Porta ativa (Desativar)' : 'Liberar porta em 1 clique'}</button>`
+        : '';
+      const linkLabel = String(a.download_url || '').startsWith('http') ? 'Site oficial' : 'Baixar .sh';
+      const linkExtra = String(a.download_url || '').startsWith('http') ? 'target="_blank" rel="noopener"' : '';
       return `
         <div class="vm-card">
           <div class="vm-head">
             <div>
               <div class="vm-name">${esc(a.name)} <span class="${badgeCls}" style="margin-left:6px;vertical-align:middle">${esc(a.badge || 'App')}</span></div>
-              <div class="vm-sub">v${esc(a.version)} · ${esc(a.platform)}</div>
+              <div class="vm-sub">${isGuide ? esc(a.version) : 'v' + esc(a.version)} · ${esc(a.platform)}</div>
             </div>
           </div>
-          <p style="margin:0 0 12px;font-size:.83rem;color:var(--text-2);line-height:1.45">${esc(a.desc)}</p>
+          <p style="margin:0 0 10px;font-size:.83rem;color:var(--text-2);line-height:1.45">${esc(a.desc)}</p>
+          ${stepsHtml}
+          ${addrHtml}
           <div style="background:var(--well);border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-bottom:10px;font-family:ui-monospace,monospace;font-size:.74rem;color:var(--text-2);overflow-x:auto;white-space:nowrap">${esc(cmd)}</div>
-          <div class="btn-row">
-            <button class="btn primary sm" style="flex:1" onclick="copyText(${JSON.stringify(cmd).replace(/"/g, '&quot;')}, 'Comando de instalação copiado!')">Copiar comando</button>
-            <a class="btn sm" href="${esc(a.download_url)}" style="text-decoration:none">Baixar .sh</a>
+          <div class="btn-row" style="flex-wrap:wrap">
+            ${fwdBtnHtml}
+            <button class="btn ${a.forward_preset ? '' : 'primary'} sm" style="flex:1" onclick="copyText(${JSON.stringify(cmd).replace(/"/g, '&quot;')}, 'Comando copiado!')">Copiar comando</button>
+            <a class="btn sm" href="${esc(a.download_url)}" ${linkExtra} style="text-decoration:none">${linkLabel}</a>
           </div>
         </div>`;
     }).join('');
   } catch (e) {
     box.innerHTML = '<div class="empty">Erro ao carregar lista de apps.</div>';
   }
+}
+
+async function toggleAppForward(preset, enabled, vm) {
+  const r = await fetch('/api/vm/forwards', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ vm: vm || 'mac', preset, enabled })
+  });
+  const d = await r.json();
+  if (!r.ok) {
+    toast(d.error || 'Erro ao alterar porta (desligue a VM primeiro)', 'err', 5500);
+    return;
+  }
+  toast(d.message || 'Porta atualizada!', 'ok', 5000);
+  loadApps();
+  loadVmForwards();
 }
 
 async function copyText(text, okMsg = 'Copiado!') {
@@ -893,6 +973,7 @@ async function saveGpuIcd() {
 }
 
 let _authMode = 'pin';
+let _authSetupRequired = false;
 
 async function loadAuthPromptInfo() {
   try {
@@ -900,12 +981,33 @@ async function loadAuthPromptInfo() {
     if (!r.ok) return;
     const d = await r.json();
     _authMode = d.mode || 'pin';
+    _authSetupRequired = Boolean(d.setup_required);
+    const titleEl = document.getElementById('lockTitleTxt');
     const userEl = document.getElementById('loginUser');
     const pinEl = document.getElementById('loginPin');
     const subEl = document.getElementById('lockSubTxt');
+    const btnEl = document.getElementById('lockActionBtn');
+    if (_authSetupRequired) {
+      if (titleEl) titleEl.textContent = 'Proteger Acesso na LAN';
+      if (subEl) subEl.textContent = 'Primeiro acesso pela rede local: crie um usuário + senha (6+ chars) ou deixe usuário vazio para PIN rápido (4+ chars).';
+      if (userEl) {
+        userEl.style.display = 'block';
+        userEl.placeholder = 'Usuário (opcional — vazio = PIN)';
+      }
+      if (pinEl) {
+        pinEl.placeholder = 'Nova senha (6+) ou PIN (4+)';
+        pinEl.inputMode = 'text';
+        pinEl.style.textAlign = 'left';
+      }
+      if (btnEl) btnEl.textContent = 'Salvar e Entrar';
+      return;
+    }
+    if (titleEl) titleEl.textContent = 'ReimsBox Bloqueado';
+    if (btnEl) btnEl.textContent = 'Entrar';
     if (d.mode === 'password') {
       if (userEl) {
         userEl.style.display = 'block';
+        userEl.placeholder = 'Usuário';
         if (d.username && !userEl.value) userEl.value = d.username;
       }
       if (pinEl) {
@@ -931,8 +1033,9 @@ async function doLogin() {
   const pinEl = document.getElementById('loginPin');
   const errEl = document.getElementById('loginErrTxt');
   const username = userEl && userEl.style.display !== 'none' ? userEl.value.trim() : '';
-  const secret = pinEl ? pinEl.value : '';
-  const r = await fetch('/api/auth/login', {
+  const secret = pinEl ? pinEl.value.trim() : '';
+  const endpoint = _authSetupRequired ? '/api/auth/set' : '/api/auth/login';
+  const r = await fetch(endpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password: secret, pin: secret })
   });
@@ -942,6 +1045,7 @@ async function doLogin() {
     if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }
     return toast(msg, 'err');
   }
+  _authSetupRequired = false;
   if (errEl) errEl.style.display = 'none';
   if (pinEl) pinEl.value = '';
   document.getElementById('lockOverlay').classList.remove('open');
@@ -1444,9 +1548,25 @@ async function loadAudio() {
     document.querySelectorAll('#quantumBtns button').forEach(b => {
       b.classList.toggle('mint', parseInt(b.dataset.q, 10) === curQ);
     });
+    const curVk = d.volume_keys_mode || 'macos';
+    document.querySelectorAll('#volKeysBtns button').forEach(b => {
+      b.classList.toggle('mint', b.dataset.vk === curVk);
+    });
   } catch (e) {
     console.error(e);
   }
+}
+
+async function setVolumeKeysMode(mode) {
+  const r = await fetch('/api/audio/volume-keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao alterar teclas de volume', 'err');
+  toast(d.message || 'Teclas de volume atualizadas!');
+  loadAudio();
 }
 
 async function setMicVolume() {
@@ -1984,6 +2104,11 @@ async function refresh() {
     }
 
     // RAM striped bar
+    if (d.ram && d.ram.total_mib) {
+      hostTotalRamMib = Number(d.ram.total_mib);
+    } else if (d.ram && d.ram.total_gb) {
+      hostTotalRamMib = Math.round(Number(d.ram.total_gb) * 1024);
+    }
     document.getElementById('ramMeta').textContent = `${d.ram.used_gb} / ${d.ram.total_gb} GB`;
     document.getElementById('ramPctText').textContent = `${d.ram.pct}%`;
     document.getElementById('ramFreeText').textContent = `${d.ram.free_gb} GB livres`;
@@ -2045,6 +2170,7 @@ async function refresh() {
       const recR = Math.min(12, Math.max(4, Math.floor(d.ram.total_gb * 0.65)));
       rEl.value = recR;
       document.getElementById('ramVal').textContent = recR + ' GB';
+      updateRamSafetyUi('create');
     }
 
     renderAllVms();
@@ -2074,6 +2200,7 @@ async function refresh() {
 }
 
 let updateNotified = false;
+let lastRollbackInfo = null;
 async function checkUpdate(force = false) {
   try {
     const r = await fetch('/api/system/update-check' + (force ? '?force=1' : ''));
@@ -2081,6 +2208,17 @@ async function checkUpdate(force = false) {
     const d = await r.json();
     const verEl = document.getElementById('sysVersionTxt');
     const updBadge = document.getElementById('updBadge');
+    const rbBtn = document.getElementById('rollbackBtn');
+    lastRollbackInfo = d.rollback || null;
+    if (rbBtn) {
+      if (lastRollbackInfo && lastRollbackInfo.available) {
+        rbBtn.style.display = 'inline-flex';
+        rbBtn.textContent = `Voltar (${lastRollbackInfo.short || 'anterior'})`;
+        rbBtn.title = lastRollbackInfo.subject ? `Reverter para ${lastRollbackInfo.short}: ${lastRollbackInfo.subject}` : 'Reverter última atualização';
+      } else {
+        rbBtn.style.display = 'none';
+      }
+    }
     if (verEl) {
       verEl.textContent = d.is_git
         ? `Commit ${d.current}` + (d.available ? ` · ${d.behind} atualização(ões) disponível(is)` : ' · Atualizado')
@@ -2094,6 +2232,19 @@ async function checkUpdate(force = false) {
       toast('ReimsBox já está na última versão!');
     }
   } catch (e) { console.error(e); }
+}
+
+async function runReimsRollback() {
+  const shortSha = (lastRollbackInfo && lastRollbackInfo.short) || 'anterior';
+  const subj = (lastRollbackInfo && lastRollbackInfo.subject) ? `\n(${lastRollbackInfo.subject})` : '';
+  if (!(await askConfirm(`Voltar o ReimsBox para a versão ${shortSha}?${subj}`, true, 'Voltar versão anterior'))) return;
+  const r = await fetch('/api/system/rollback', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || 'Falha ao iniciar rollback', 'err');
+  toast(d.message || 'Voltando versão...', 'warn', 6000);
+  setTimeout(() => location.reload(), 5500);
 }
 
 async function runReimsUpdate(withReims = false) {

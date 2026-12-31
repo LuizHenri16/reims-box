@@ -7,6 +7,11 @@ set -euo pipefail
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${SCRIPT_DIR}/lib-paths.sh" ]]; then
+  # shellcheck source=scripts/lib-paths.sh
+  source "${SCRIPT_DIR}/lib-paths.sh"
+  reims_init_paths
+fi
 if [[ -f "${SCRIPT_DIR}/lib-session.sh" ]]; then
   # shellcheck source=/dev/null
   source "${SCRIPT_DIR}/lib-session.sh"
@@ -17,7 +22,7 @@ if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
 fi
 # Exporta REIMS_VGPU_WINDOW_REFRESH_RATE somente quando ha 1 tela ativa ou todas usam o mesmo Hz
 # (evita limitar monitor externo de 120Hz ao Hz de um eDP-1 de 60Hz).
-DISP_CFG="${HOME}/.config/reims-book/display.json"
+DISP_CFG="$(reims_cfg_file display.json 2>/dev/null || echo "${HOME}/.config/reims-box/display.json")"
 if [[ -f "${DISP_CFG}" ]] && command -v python3 >/dev/null 2>&1; then
   SAVED_HZ="$(python3 - "${DISP_CFG}" <<'PY' 2>/dev/null || true
 import json, re, sys
@@ -67,7 +72,7 @@ PY
   fi
 fi
 VM_NAME="${1:-mac}"
-STATE_DIR="${HOME}/.local/state/reims-book"
+STATE_DIR="${REIMS_STATE_DIR:-${HOME}/.local/state/reims-box}"
 mkdir -p "${STATE_DIR}"
 SESSION_LOG="${STATE_DIR}/last-session.log"
 PID_LOG="$(mktemp)"
@@ -141,7 +146,7 @@ trap cleanup EXIT
 
 # Opcional: desliga a tela fisica via swayidle (power off nativo do Sway ou wlopm no labwc)
 # e reaplica os Hz configurados automaticamente ao acordar, sem deixar o hz_guard religar a tela.
-SLEEP_FILE="${HOME}/.config/reims-book/screen-sleep-mins"
+SLEEP_FILE="$(reims_cfg_file screen-sleep-mins 2>/dev/null || echo "${HOME}/.config/reims-box/screen-sleep-mins")"
 SLEEP_FLAG="${STATE_DIR}/screen-sleeping"
 rm -f "${SLEEP_FLAG}"
 if declare -F reims_find_sway_sock >/dev/null 2>&1; then

@@ -171,20 +171,29 @@ class TestSetupStateAndApps(unittest.TestCase):
             self.assertEqual(len(st["stages"]), 3)
 
     def test_apps_catalog(self) -> None:
-        apps_bat = app.build_apps_catalog("10.0.2.2:8088", bat_present=True)
-        self.assertEqual(len(apps_bat), 2)
+        apps_bat = app.build_apps_catalog("10.0.2.2:8088", bat_present=True, host_ip="192.168.1.25", forwards_map={"deskflow": True})
+        self.assertEqual(len(apps_bat), 5)
         ids = [a["id"] for a in apps_bat]
+        self.assertIn("reimsbox-quick-control", ids)
         self.assertIn("reimsbox-battery", ids)
+        self.assertIn("deskflow-guide", ids)
+        self.assertIn("localsend-guide", ids)
         self.assertIn("reimsbox-deskflow-bridge", ids)
         bat_app = next(a for a in apps_bat if a["id"] == "reimsbox-battery")
+        qc_app = next(a for a in apps_bat if a["id"] == "reimsbox-quick-control")
+        df_guide = next(a for a in apps_bat if a["id"] == "deskflow-guide")
         self.assertTrue(bat_app["available_for_host"])
+        self.assertTrue(qc_app["available_for_host"])
+        self.assertTrue(df_guide["forward_enabled"])
+        self.assertEqual(df_guide["connect_addr"], "192.168.1.25:24800")
         self.assertIn("http://10.0.2.2:8088/api/apps/battery/install.sh", bat_app["install_cmd"])
+        self.assertIn("http://10.0.2.2:8088/api/apps/quickcontrol/install.sh", qc_app["install_cmd"])
 
         apps_desk = app.build_apps_catalog("192.168.1.10:8088", bat_present=False)
         bat_desk = next(a for a in apps_desk if a["id"] == "reimsbox-battery")
-        df_desk = next(a for a in apps_desk if a["id"] == "reimsbox-deskflow-bridge")
+        qc_desk = next(a for a in apps_desk if a["id"] == "reimsbox-quick-control")
         self.assertFalse(bat_desk["available_for_host"])
-        self.assertTrue(df_desk["available_for_host"])
+        self.assertTrue(qc_desk["available_for_host"])
 
     def test_host_health_keys(self) -> None:
         health = app.get_host_health()
@@ -1087,6 +1096,142 @@ class TestLiveVisualInstaller(unittest.TestCase):
                 self.assertEqual(app.get_macos_onboarding()["status"], "created")
                 app._save_macos_onboarding_state({"dismissed": True})
                 self.assertEqual(app.get_macos_onboarding()["status"], "dismissed")
+
+
+class TestRoadmapSprintFeatures(unittest.TestCase):
+    def test_paths_legacy_migration(self) -> None:
+        import paths as reims_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            legacy_cfg = home / ".config" / "reims-book"
+            legacy_cfg.mkdir(parents=True)
+            (legacy_cfg / "display.json").write_text('{"mode":"extend"}\n', encoding="utf-8")
+
+            resolved = reims_paths.resolve_cfg_dir(home)
+            self.assertEqual(resolved, home / ".config" / "reims-box")
+            self.assertTrue((resolved / "display.json").is_file())
+            self.assertTrue(legacy_cfg.is_symlink())
+            self.assertEqual((legacy_cfg / "display.json").read_text(encoding="utf-8"), '{"mode":"extend"}\n')
+
+    def test_ram_safety_evaluation(self) -> None:
+        ok = app.evaluate_ram_safety(12, host_total_mib=16384)
+        self.assertEqual(ok["level"], "ok")
+        self.assertEqual(ok["safe_max_gb"], 13)
+
+        warn = app.evaluate_ram_safety(14, host_total_mib=16384)
+        self.assertEqual(warn["level"], "warn")
+        self.assertIn("Atenção de RAM", warn["message"])
+
+        danger = app.evaluate_ram_safety(15, host_total_mib=16384)
+        self.assertEqual(danger["level"], "danger")
+        self.assertIn("OOM Killer", danger["message"])
+
+    def test_lan_auth_required_when_unconfigured(self) -> None:
+        import security as panel_security
+
+        with tempfile.TemporaryDirectory() as td:
+            store = panel_security.AuthStore(Path(td) / "panel-auth.json")
+            # Local & QEMU VM IPs allowed without setup
+            self.assertEqual(panel_security.is_request_authorized(store, "", "127.0.0.1"), (True, False))
+            self.assertEqual(panel_security.is_request_authorized(store, "", "10.0.2.15"), (True, False))
+            # LAN IP blocked with setup_required=True until credentials exist
+            self.assertEqual(panel_security.is_request_authorized(store, "", "192.168.1.42"), (False, True))
+
+            store.set_credentials("secret123", username="admin")
+            self.assertEqual(panel_security.is_request_authorized(store, "", "127.0.0.1"), (False, False))
+            sid = store.create_session(username="admin", client_ip="192.168.1.42")
+            self.assertEqual(panel_security.is_request_authorized(store, sid, "192.168.1.42"), (True, False))
+
+    def test_live_eq_via_pw_cli_without_pipewire_restart(self) -> None:
+        import audio as panel_audio
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg_dir = root / "cfg"
+            eq_state = cfg_dir / "audio-eq.json"
+            eq_conf = root / "99-reimsbox-eq.conf"
+            lat_conf = root / "10-lowlatency.conf"
+            eq_conf.write_text("# active filter-chain\n", encoding="utf-8")
+
+            calls: list[list[str]] = []
+
+            def fake_which(name: str, **_kw):
+                if name in ("pw-dump", "pw-cli"):
+                    return f"/usr/bin/{name}"
+                return None
+
+            def fake_run(cmd, **_kw):
+                calls.append(list(cmd))
+                res = unittest.mock.MagicMock()
+                res.returncode = 0
+                res.stderr = ""
+                if cmd[0].endswith("pw-dump"):
+                    res.stdout = json.dumps([
+                        {"id": 77, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "effect_input.reimsbox_eq"}}}
+                    ])
+                else:
+                    res.stdout = ""
+                return res
+
+            ok, msg = panel_audio.write_pipewire_eq(
+                True,
+                [5, 3, 1, 3, 4],
+                cfg_dir=cfg_dir,
+                eq_state_file=eq_state,
+                pipewire_eq_conf=eq_conf,
+                latency_conf=lat_conf,
+                env={"PATH": "/usr/bin"},
+                run_quick_fn=lambda *_a, **_k: "",
+                which_fn=fake_which,
+                run_fn=fake_run,
+            )
+            self.assertTrue(ok)
+            self.assertIn("ao vivo", msg)
+            # Must have invoked pw-cli set-param 77 Props and NOT systemctl restart
+            self.assertTrue(any(c[:4] == ["/usr/bin/pw-cli", "set-param", "77", "Props"] for c in calls))
+            self.assertFalse(any("systemctl" in c[0] for c in calls))
+
+    def test_volume_keys_mode_and_rollback_info(self) -> None:
+        import audio as panel_audio
+        import system as panel_system
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg_dir = root / "cfg"
+            state_dir = root / "state"
+            state_dir.mkdir(parents=True)
+            self.assertEqual(panel_audio.get_volume_keys_mode(cfg_dir), "macos")
+
+            reload_calls: list[list[str]] = []
+
+            def fake_run(cmd, **_kw):
+                reload_calls.append(list(cmd))
+                m = unittest.mock.MagicMock()
+                m.returncode = 0
+                return m
+
+            ok, msg = panel_audio.set_volume_keys_mode(
+                "host",
+                cfg_dir=cfg_dir,
+                project_dir=root,
+                env={"PATH": "/usr/bin"},
+                sway_env={"SWAYSOCK": "/tmp/fake.sock", "PATH": "/usr/bin"},
+                which_fn=lambda name, **_k: "/usr/bin/swaymsg" if name == "swaymsg" else None,
+                run_fn=fake_run,
+            )
+            self.assertTrue(ok)
+            self.assertEqual(panel_audio.get_volume_keys_mode(cfg_dir), "host")
+            self.assertIn(["/usr/bin/swaymsg", "reload"], reload_calls)
+            self.assertIn("ao vivo", msg)
+
+            (state_dir / "rollback.json").write_text(
+                json.dumps({"commit": "1234567890abcdef", "short": "1234567", "subject": "feat: previous"}),
+                encoding="utf-8",
+            )
+            rb = panel_system.read_rollback_info(state_dir)
+            self.assertTrue(rb["available"])
+            self.assertEqual(rb["short"], "1234567")
 
 
 if __name__ == "__main__":

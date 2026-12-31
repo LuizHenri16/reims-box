@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Motor upstream reims-vgpu (KVM / Vulkan / Trackpad / AirDrop)"
+    url: "https://github.com/steelbrain/reims-vgpu/issues"
+    about: "Bugs exclusivos do motor de virtualização gráfico (Metal/Vulkan, trackpad hid, AirDrop) podem ser consultados no repositório upstream."
