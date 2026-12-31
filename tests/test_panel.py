@@ -1233,6 +1233,105 @@ class TestRoadmapSprintFeatures(unittest.TestCase):
             self.assertTrue(rb["available"])
             self.assertEqual(rb["short"], "1234567")
 
+    def test_screen_sleep_action_respects_active_media_and_resume_noop(self) -> None:
+        import os
+        import socket
+        import subprocess
+
+        script = ROOT / "scripts" / "screen-sleep-action.sh"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            state_dir = root / "state"
+            state_dir.mkdir()
+            alsa_dir = root / "asound"
+            pcm_dir = alsa_dir / "card0" / "pcm0p" / "sub0"
+            pcm_dir.mkdir(parents=True)
+            log_file = root / "calls.log"
+            sleep_flag = state_dir / "screen-sleeping"
+            inhibit_flag = state_dir / "inhibit-screen-sleep"
+            disp_script = root / "fake-display.sh"
+            disp_script.write_text(f"#!/usr/bin/env bash\necho \"display $*\" >> '{log_file}'\n", encoding="utf-8")
+            os.chmod(disp_script, 0o755)
+
+            sock_path = root / "sway.sock"
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                srv.bind(str(sock_path))
+                sway_bin = bin_dir / "swaymsg"
+                sway_bin.write_text(f"#!/usr/bin/env bash\necho \"swaymsg $*\" >> '{log_file}'\n", encoding="utf-8")
+                os.chmod(sway_bin, 0o755)
+
+                pactl_state = root / "pactl_out.txt"
+                pactl_bin = bin_dir / "pactl"
+                pactl_bin.write_text(f"#!/usr/bin/env bash\ncat '{pactl_state}'\n", encoding="utf-8")
+                os.chmod(pactl_bin, 0o755)
+
+                base_env = {
+                    **os.environ,
+                    "PATH": f"{bin_dir}:/usr/bin:/bin",
+                    "HOME": str(root),
+                    "REIMS_STATE_DIR": str(state_dir),
+                    "REIMS_SLEEP_FLAG": str(sleep_flag),
+                    "REIMS_INHIBIT_FLAG": str(inhibit_flag),
+                    "REIMS_DISPLAY_SCRIPT": str(disp_script),
+                    "REIMS_ALSA_DIR": str(alsa_dir),
+                    "REIMS_WAKE_DELAY": "0",
+                    "SWAYSOCK": str(sock_path),
+                }
+
+                # 1. Active audio (YouTube live) via pactl -> must NOT turn off screen
+                pactl_state.write_text("Sink Input #1\n\tCorked: no\n", encoding="utf-8")
+                res = subprocess.run(["bash", str(script), "off"], env=base_env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0)
+                self.assertFalse(sleep_flag.exists())
+                self.assertIn("audio/midia", res.stdout)
+                self.assertFalse(log_file.exists())
+
+                # 2. Resume when screen never slept -> fast no-op (no flicker/apply-hz)
+                res = subprocess.run(["bash", str(script), "on"], env=base_env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0)
+                self.assertFalse(log_file.exists())
+
+                # 3. Active ALSA playback (even when pactl is corked) -> must NOT turn off screen
+                pactl_state.write_text("Sink Input #1\n\tCorked: yes\n", encoding="utf-8")
+                (pcm_dir / "status").write_text("state: RUNNING\n", encoding="utf-8")
+                res = subprocess.run(["bash", str(script), "off"], env=base_env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0)
+                self.assertFalse(sleep_flag.exists())
+
+                # 4. Inhibit flag -> must NOT turn off screen
+                (pcm_dir / "status").write_text("closed\n", encoding="utf-8")
+                inhibit_flag.write_text("1\n", encoding="utf-8")
+                res = subprocess.run(["bash", str(script), "off"], env=base_env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0)
+                self.assertFalse(sleep_flag.exists())
+                inhibit_flag.unlink()
+
+                # 5. Idle with no audio & no inhibit -> powers off and sets sleep flag
+                res = subprocess.run(["bash", str(script), "off"], env=base_env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0)
+                self.assertTrue(sleep_flag.exists())
+                self.assertIn("swaymsg output * power off", log_file.read_text(encoding="utf-8"))
+
+                # 6. Resume after real sleep -> clears flag, powers on, reapplies Hz
+                log_file.write_text("", encoding="utf-8")
+                res = subprocess.run(["bash", str(script), "on"], env=base_env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0)
+                self.assertFalse(sleep_flag.exists())
+                calls = log_file.read_text(encoding="utf-8")
+                self.assertIn("swaymsg output * power on", calls)
+                self.assertIn("display --apply-hz", calls)
+
+                # 7. force-off (before-sleep) ALWAYS powers off even if audio is playing
+                pactl_state.write_text("Sink Input #1\n\tCorked: no\n", encoding="utf-8")
+                res = subprocess.run(["bash", str(script), "force-off"], env=base_env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0)
+                self.assertTrue(sleep_flag.exists())
+            finally:
+                srv.close()
+
 
 if __name__ == "__main__":
     unittest.main()

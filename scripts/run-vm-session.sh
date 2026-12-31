@@ -159,19 +159,22 @@ if [[ -f "${SLEEP_FILE}" ]] && command -v swayidle >/dev/null 2>&1; then
   MINS="$(tr -d ' \r\n' < "${SLEEP_FILE}" 2>/dev/null || true)"
   if [[ "${MINS}" =~ ^[0-9]+$ ]] && [[ "${MINS}" -ge 1 ]]; then
     SECS="$((MINS * 60))"
+    SLEEP_ACTION="${SCRIPT_DIR}/screen-sleep-action.sh"
     if [[ -n "${SWAYSOCK:-}" && -S "${SWAYSOCK}" ]] && command -v swaymsg >/dev/null 2>&1; then
-      echo "==> swayidle ativo: desligar tela apos ${MINS} min (${SECS}s)" >> "${SESSION_LOG}"
+      echo "==> swayidle ativo: desligar tela apos ${MINS} min (${SECS}s; ignora enquanto houver audio/midia ativa)" >> "${SESSION_LOG}"
       swayidle -w \
-        timeout "${SECS}" "touch '${SLEEP_FLAG}' && (swaymsg 'output * power off' || swaymsg 'output * dpms off')" \
-        resume "rm -f '${SLEEP_FLAG}' && (swaymsg 'output * power on' || swaymsg 'output * dpms on') && sleep 1 && bash '${SCRIPT_DIR}/configure-display.sh' --apply-hz" \
-        before-sleep "touch '${SLEEP_FLAG}' && (swaymsg 'output * power off' || swaymsg 'output * dpms off')" \
-        after-resume "rm -f '${SLEEP_FLAG}' && (swaymsg 'output * power on' || swaymsg 'output * dpms on') && sleep 1 && bash '${SCRIPT_DIR}/configure-display.sh' --apply-hz" >> "${SESSION_LOG}" 2>&1 &
+        timeout "${SECS}" "bash '${SLEEP_ACTION}' off" \
+        resume "bash '${SLEEP_ACTION}' on" \
+        before-sleep "bash '${SLEEP_ACTION}' force-off" \
+        after-resume "bash '${SLEEP_ACTION}' on" >> "${SESSION_LOG}" 2>&1 &
       IDLE_PID="$!"
     elif command -v wlopm >/dev/null 2>&1; then
-      echo "==> swayidle (wlopm) ativo: desligar tela apos ${MINS} min (${SECS}s)" >> "${SESSION_LOG}"
+      echo "==> swayidle (wlopm) ativo: desligar tela apos ${MINS} min (${SECS}s; ignora enquanto houver audio/midia ativa)" >> "${SESSION_LOG}"
       swayidle -w \
-        timeout "${SECS}" "touch '${SLEEP_FLAG}' && wlopm --off \\*" \
-        resume "rm -f '${SLEEP_FLAG}' && wlopm --on \\* && sleep 1 && bash '${SCRIPT_DIR}/configure-display.sh' --apply-hz" >> "${SESSION_LOG}" 2>&1 &
+        timeout "${SECS}" "bash '${SLEEP_ACTION}' off" \
+        resume "bash '${SLEEP_ACTION}' on" \
+        before-sleep "bash '${SLEEP_ACTION}' force-off" \
+        after-resume "bash '${SLEEP_ACTION}' on" >> "${SESSION_LOG}" 2>&1 &
       IDLE_PID="$!"
     fi
   fi

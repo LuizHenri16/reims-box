@@ -265,6 +265,8 @@ input "type:keyboard" {
 
 for_window [app_id=".*"] border none
 for_window [class=".*"] border none
+# Impede que o SDL3/Wayland (reims-vgpu) bloqueie os atalhos reservados do host (ex.: Fn+brilho)
+for_window [app_id="reims-vgpu"] shortcuts_inhibitor disable
 
 # Todos os atalhos (Cmd+Tab, Option+Tab, XF86Audio*, etc.) vao direto para o macOS.
 # Atalhos reservados do host:
