@@ -3,8 +3,9 @@ set -euo pipefail
 
 # Gerenciador automatico de monitores do ReimsBox (Sway primario + fallback labwc/wlr-randr):
 # - Detecta ate 4 conectores DRM ativos (eDP-* primeiro, depois DP/HDMI/outros).
-# - Respeita ~/.config/reims-book/display.json (mode, primary, layout e outputs[nome]: resolution, refresh_hz, scale, vrr).
+# - Respeita ~/.config/reims-box/display.json (com fallback automatico para ~/.config/reims-book).
 # - Gera ~/.config/sway/config (e ~/.config/labwc/rc.xml apenas se labwc existir, como fallback).
+# - Suporta toggle de teclas XF86Audio* (macos vs PipeWire do host — ~/.config/reims-box/volume-keys-mode).
 # - Sincroniza --displays / --resolution / --refresh-rate nativamente no reims-ctl.
 # - Aplica via swaymsg (IPC JSON nativo) quando em Sway, ou wlr-randr em sessao labwc.
 #
@@ -16,8 +17,14 @@ set -euo pipefail
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${SCRIPT_DIR}/lib-paths.sh" ]]; then
+  # shellcheck source=scripts/lib-paths.sh
+  source "${SCRIPT_DIR}/lib-paths.sh"
+  reims_init_paths
+fi
 BRIGHTNESS_SCRIPT="${SCRIPT_DIR}/brightness-control.sh"
-CFG_FILE="${HOME}/.config/reims-book/display.json"
+CFG_FILE="$(reims_cfg_file display.json 2>/dev/null || echo "${HOME}/.config/reims-box/display.json")"
+VOL_KEYS_FILE="$(reims_cfg_file volume-keys-mode 2>/dev/null || echo "${HOME}/.config/reims-box/volume-keys-mode")"
 SWAY_CFG_FILE="${HOME}/.config/sway/config"
 RC_FILE="${HOME}/.config/labwc/rc.xml"
 VMS_DIR="${HOME}/.local/share/reims-ctl/vms"
@@ -267,23 +274,45 @@ bindsym Control+Mod1+Tab focus next
 bindsym Control+Mod1+Shift+Tab focus prev
 bindsym Control+Mod1+Shift+q exit
 EOF
+  VOL_KEYS_MODE="macos"
+  if [[ -f "${VOL_KEYS_FILE}" ]]; then
+    RAW_VK="$(tr -d ' \r\n' < "${VOL_KEYS_FILE}" 2>/dev/null || true)"
+    [[ "${RAW_VK}" == "host" ]] && VOL_KEYS_MODE="host"
+  fi
+  if [[ "${VOL_KEYS_MODE}" == "host" ]]; then
+    cat >> "${SWAY_CFG_FILE}" <<'EOF'
+# Teclas fisicas de volume mapeadas no PipeWire do host (#10)
+bindsym --locked XF86AudioRaiseVolume exec pactl set-sink-volume @DEFAULT_SINK@ +5%
+bindsym --locked XF86AudioLowerVolume exec pactl set-sink-volume @DEFAULT_SINK@ -5%
+bindsym --locked XF86AudioMute exec pactl set-sink-mute @DEFAULT_SINK@ toggle
+bindsym --locked XF86AudioMicMute exec pactl set-source-mute @DEFAULT_SOURCE@ toggle
+EOF
+  fi
 
   # Fallback: atualiza ~/.config/labwc/rc.xml apenas se labwc estiver instalado
   if command -v labwc >/dev/null 2>&1; then
     mkdir -p "${HOME}/.config/labwc"
     if [[ "${DISP_COUNT}" -ge 2 ]]; then
       WINDOW_RULE_BLOCK='    <windowRule identifier="*" serverDecoration="no" />'
-      RC_MARKER='serverDecoration="no" />'
     else
       WINDOW_RULE_BLOCK="    <windowRule identifier=\"*\" serverDecoration=\"no\">
       <action name=\"MoveTo\" x=\"0\" y=\"0\"/>
       <action name=\"ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\"/>
     </windowRule>"
-      RC_MARKER="ResizeTo\" width=\"${DISP_W}\" height=\"${DISP_H}\""
+    fi
+    if [[ "${VOL_KEYS_MODE}" == "host" ]]; then
+      LABWC_VOL_BINDS='    <keybind key="XF86AudioRaiseVolume"><action name="Execute" command="pactl set-sink-volume @DEFAULT_SINK@ +5%" /></keybind>
+    <keybind key="XF86AudioLowerVolume"><action name="Execute" command="pactl set-sink-volume @DEFAULT_SINK@ -5%" /></keybind>
+    <keybind key="XF86AudioMute"><action name="Execute" command="pactl set-sink-mute @DEFAULT_SINK@ toggle" /></keybind>
+    <keybind key="XF86AudioMicMute"><action name="Execute" command="pactl set-source-mute @DEFAULT_SOURCE@ toggle" /></keybind>'
+    else
+      LABWC_VOL_BINDS='    <keybind key="XF86AudioRaiseVolume"><action name="None" /></keybind>
+    <keybind key="XF86AudioLowerVolume"><action name="None" /></keybind>
+    <keybind key="XF86AudioMute"><action name="None" /></keybind>
+    <keybind key="XF86AudioMicMute"><action name="None" /></keybind>'
     fi
 
-    if [[ ! -f "${RC_FILE}" ]] || ! grep -q "${RC_MARKER}" "${RC_FILE}" 2>/dev/null || ! grep -q "XF86AudioRaiseVolume" "${RC_FILE}" 2>/dev/null || ! grep -q 'key="C-A-Tab"' "${RC_FILE}" 2>/dev/null || ! grep -q "brightness-control.sh" "${RC_FILE}" 2>/dev/null; then
-      cat > "${RC_FILE}" <<EOF
+    cat > "${RC_FILE}" <<EOF
 <?xml version="1.0"?>
 <labwc_config>
   <core>
@@ -314,11 +343,8 @@ ${WINDOW_RULE_BLOCK}
     <!-- Atalho seguro do host para alternar telas da VM se desconectar monitor externo -->
     <keybind key="C-A-Tab"><action name="NextWindow" /></keybind>
     <keybind key="C-A-S-Tab"><action name="PreviousWindow" /></keybind>
-    <!-- Libera teclas de volume para o macOS e controla brilho fisico no host -->
-    <keybind key="XF86AudioRaiseVolume"><action name="None" /></keybind>
-    <keybind key="XF86AudioLowerVolume"><action name="None" /></keybind>
-    <keybind key="XF86AudioMute"><action name="None" /></keybind>
-    <keybind key="XF86AudioMicMute"><action name="None" /></keybind>
+    <!-- Teclas de volume (${VOL_KEYS_MODE}) e brilho fisico no host -->
+${LABWC_VOL_BINDS}
     <keybind key="XF86MonBrightnessUp"><action name="Execute" command="bash ${BRIGHTNESS_SCRIPT} up" /></keybind>
     <keybind key="XF86MonBrightnessDown"><action name="Execute" command="bash ${BRIGHTNESS_SCRIPT} down" /></keybind>
     <repeatRate>35</repeatRate>
@@ -326,7 +352,6 @@ ${WINDOW_RULE_BLOCK}
   </keyboard>
 </labwc_config>
 EOF
-    fi
   fi
 fi
 

@@ -64,7 +64,7 @@ Transforme qualquer **desktop ou notebook x86-64** (**Intel**, **AMD Radeon** ou
   - Desligamento automático do Debian ao encerrar pelo menu Apple (**5s** para cancelar).
 - **Painel web & Kiosk (`reimsbox-panel`)**: 100% Python stdlib, offline, em `http://<IP>:8088` (HTTPS opcional em `:8443`). Detalhes em [Usando o Painel Web](#usando-o-painel-web).
 - **CLI interativa (`reimsbox`)**: todas as funções principais no terminal, incluindo `reimsbox update`, `reimsbox repair` e `reimsbox panel`.
-- **Apps macOS:** [ReimsBox Battery](#reimsbox-battery-barra-de-menus-do-macos) na barra de menus (bateria, consumo em W, brilho, perfil térmico).
+- **Apps macOS:** [ReimsBox Quick Control / Áudio](#apps-macos-barra-de-menus) e **ReimsBox Battery** na barra de menus (volume, EQ ao vivo, bateria, consumo em W, brilho e perfil térmico), além de guias/atalhos 1 clique para **Deskflow** e **LocalSend**.
 
 </details>
 
@@ -87,7 +87,6 @@ Transforme qualquer **desktop ou notebook x86-64** (**Intel**, **AMD Radeon** ou
 | **AirDrop** | Desativado pelo `reims-vgpu` enquanto o host usa a placa Wi-Fi Intel (`iwlmvm`); só funciona com o host no cabo. |
 | **180 Hz no Tahoe** | O Tahoe oferece só `60 Hz` acima de certo limite no mesmo monitor em que o Sequoia pega `180 Hz` ([`reims-vgpu#252`](https://github.com/steelbrain/reims-vgpu/issues/252)). Use **`120 Hz`** no painel. |
 | **Bateria nativa no macOS** | Sem *passthrough* ACPI (`BAT0`) ainda; o **ReimsBox Battery** cobre a lacuna. |
-| **Caminhos `reims-book`** | Pastas e serviços ainda usam o nome antigo (`~/reims-book`, `~/.config/reims-book`); a padronização para `reims-box` está planejada ([#6](https://github.com/LuizHenri16/reims-box/issues/6)). |
 
 ---
 
@@ -105,7 +104,7 @@ Transforme qualquer **desktop ou notebook x86-64** (**Intel**, **AMD Radeon** ou
 ## Segurança básica
 
 - Na **ISO Live Visual**, você define usuário e senha no instalador. Na **ISO legada (netinst + preseed)**, o usuário padrão é **`reims` / senha `reims`** com **SSH ativo**: **troque a senha imediatamente** (`passwd`).
-- O painel escuta na rede local em **HTTP (`:8088`)** por padrão: use apenas em LAN confiável. Em **Sistema → Segurança**, ative **usuário e senha** (com limite de tentativas e *Logout All*) e, se quiser, o **HTTPS (`:8443`, certificado autoassinado)**, que pode restringir o HTTP a acesso local/VM e redirecionar a LAN para HTTPS.
+- O painel escuta na rede local em **HTTP (`:8088`)** por padrão para acesso local/VM, e **exige criação de senha ou PIN no primeiro acesso pela LAN** (e antes de ativar o **HTTPS `:8443`**). Em **Sistema → Segurança**, gerencie **usuário/senha**, limite de tentativas, *Logout All* e certificado TLS.
 
 ---
 
@@ -136,7 +135,7 @@ Transforme qualquer **desktop ou notebook x86-64** (**Intel**, **AMD Radeon** ou
    3. Defina usuário, senha e nome do computador.
    4. Escolha o macOS (**Sequoia** ou **Tahoe**) para ser preparado automaticamente.
    5. Revise o resumo e instale.
-5. Reinicie: o serviço **`reims-firstboot`** roda o `install.sh` + `setup-all.sh` com checklist animada (log em `/var/log/reims-book-firstboot.log`). Depois do reboot final, o painel mostra o card **Auto-macOS** com o progresso da VM.
+5. Reinicie: o serviço **`reims-firstboot`** roda o `install.sh` + `setup-all.sh` com checklist animada (log em `/var/log/reims-box-firstboot.log`). Depois do reboot final, o painel mostra o card **Auto-macOS** com o progresso da VM.
 
 ---
 
@@ -157,8 +156,8 @@ No menu, escolha **`Instalar ReimsBox (Debian 13 - escolher particao)`** e, no p
 1. Instale o **Debian 13 (trixie) amd64 netinst** ([download](https://www.debian.org/distrib/netinst)), sem ambiente gráfico: deixe marcados só **`SSH server`** e **`standard system utilities`**.
 2. Com seu usuário comum (não `root`):
    ```bash
-   git clone https://github.com/LuizHenri16/reims-box.git ~/reims-book
-   cd ~/reims-book
+   git clone https://github.com/LuizHenri16/reims-box.git ~/reims-box
+   cd ~/reims-box
    chmod +x install.sh scripts/*.sh
    ./install.sh
    sudo reboot
@@ -186,8 +185,8 @@ Confirme kernel **7.2+** (o `trixie-backports` instala o `7.3+`), `/dev/kvm: usa
 - **Painel web:** aba **`Criar`**.
 - **Script direto:**
   ```bash
-  ~/reims-book/scripts/create-sequoia.sh --macos sequoia --cpus 6 --memory 10G --disk-size 80G
-  ~/reims-book/scripts/create-sequoia.sh --macos tahoe   --cpus 6 --memory 10G --disk-size 80G
+  ~/reims-box/scripts/create-sequoia.sh --macos sequoia --cpus 6 --memory 10G --disk-size 80G
+  ~/reims-box/scripts/create-sequoia.sh --macos tahoe   --cpus 6 --memory 10G --disk-size 80G
   ```
 
 > **Dica de versão:** em **iGPU Intel (ex.: Iris Xe)**, prefira **Sequoia (15)**. Em **AMD Radeon / NVIDIA RTX**, **Sequoia** e **Tahoe** rodam muito bem.
@@ -195,20 +194,20 @@ Confirme kernel **7.2+** (o `trixie-backports` instala o `7.3+`), `/dev/kvm: usa
 > **Dica de RAM:** reserve ~3–4 GB para o Debian + buffers gráficos (`udmabuf`/Vulkan). Com **16 GB**, use **10–12 GB** na VM.
 
 ### 3. Instalar o macOS
-1. Inicie a VM (`reimsbox` → `1`, painel web ou `~/reims-book/scripts/launch-vm.sh mac`).
+1. Inicie a VM (`reimsbox` → `1`, painel web ou `~/reims-box/scripts/launch-vm.sh mac`).
 2. No **Utilitário de Disco**, **NÃO apague** o disco `QEMU HARDDISK Media` de **~134 MB** (boot do OpenCore). Use o **`Macintosh HD`** (disco grande).
 3. Depois da instalação, com a VM desligada: `reims-ctl eject mac` (também no modal **Editar** do painel).
 
 ### 4. Autoboot direto no macOS (opcional)
 ```bash
-~/reims-book/scripts/enable-autostart.sh --vm mac      # ativa
-~/reims-book/scripts/enable-autostart.sh --off         # desativa
-~/reims-book/scripts/enable-autostart.sh --status      # estado atual
+~/reims-box/scripts/enable-autostart.sh --vm mac      # ativa
+~/reims-box/scripts/enable-autostart.sh --off         # desativa
+~/reims-box/scripts/enable-autostart.sh --status      # estado atual
 ```
 
 ### 5. Sleep da tela (opcional)
 ```bash
-~/reims-book/scripts/setup-screen-sleep.sh 10   # desliga a tela física após 10 min sem uso
+~/reims-box/scripts/setup-screen-sleep.sh 10   # desliga a tela física após 10 min sem uso
 ```
 
 ---
@@ -220,11 +219,11 @@ Acesse de qualquer celular ou PC na mesma rede em `http://<IP_DO_HOST>:8088` (ou
 - **Início:** CPU, RAM, disco, temperatura, sparkline, chips de saúde, **telemetria dedicada** (GPU NVIDIA/AMD/Intel, ventoinhas, sensores, frequência/governor, swap/zram) e **Bateria & Térmico** em notebooks (com consumo em W).
 - **VMs:** iniciar/parar, editar **CPUs / RAM / resolução / `borderless`**, **Wi-Fi & Bluetooth na VM**, ejetar instalador, expandir disco, **snapshots** e VM padrão no boot.
 - **Backup & Restore:** arquivo portátil único `.reimsbackup.tar.zst` com SHA-256, detecção de pendrive/HD externo, verificação de espaço e restauração segura.
-- **Criar:** assistente para **Sequoia** e **Tahoe**.
-- **Áudio:** volume (`0–150%`), saída/perfil PipeWire, latência (`quantum`), **EQ 5 bandas** e **microfone** com supressão de ruído (WebRTC / RNNoise).
-- **Apps:** catálogo offline para instalar utilitários macOS na VM (ex.: **ReimsBox Battery**).
+- **Criar:** assistente para **Sequoia** e **Tahoe** com alerta de segurança de RAM em tempo real.
+- **Áudio:** volume (`0–150%`), saída/perfil PipeWire, latência (`quantum`), **teclas `XF86Audio*` (macOS vs. PipeWire do host)**, **EQ 5 bandas ao vivo sem corte (`pw-cli`)** e **microfone** com supressão de ruído (WebRTC / RNNoise).
+- **Apps:** catálogo para instalar **ReimsBox Quick Control / Áudio** e **ReimsBox Battery** na barra de menus do macOS, além de guias + liberação de porta em 1 clique para **Deskflow** e **LocalSend**.
 - **Sistema:**
-  - **Atualizar ReimsBox** e **Reparar tudo**.
+  - **Atualizar ReimsBox** (com **rollback** em 1 clique para a versão anterior) e **Reparar tudo**.
   - **Motor `reims-ctl`:** atualização Estável, Nightly ou compilando o Master.
   - **Rede & Wi-Fi** (`NetworkManager`) e **Acesso Rápido na Rede** (port-forward).
   - **Monitores** (preview interativo, Hz, escala, VRR) e **GPU Vulkan**.
@@ -235,23 +234,23 @@ Acesse de qualquer celular ou PC na mesma rede em `http://<IP_DO_HOST>:8088` (ou
 
 ---
 
-### ReimsBox Battery (barra de menus do macOS)
+### Apps macOS (barra de menus)
 
-App nativo leve em Swift (`~/Applications/ReimsBoxBattery.app`) que traz a bateria real do notebook para o macOS:
+Utilitários nativos leves em Swift (`~/Applications/*.app`, zero dependências externas, servidos direto pelo painel na aba **`Apps`**):
 
-- **Ícone + `%`** na barra de menus (raio quando carregando) e, opcionalmente, **consumo em W** (**Mostrar W na barra**).
-- Menu com status, **saúde (%)**, **consumo/carga instantâneos (W)**, RPM da ventoinha, **slider de brilho**, **limite de carga** e **perfil térmico**, além de atalho para o painel.
-- **Se oculta automaticamente** em desktops sem bateria.
-- **Instalar:** painel → **`Apps`** → **Copiar comando** e cole no Terminal do macOS (`curl -fsSL http://<IP>:8088/api/apps/battery/install.sh | bash`).
+- **ReimsBox Quick Control (`ReimsBoxQuickControl.app`, desktop & notebook):** controle rápido de volume do host (`0–150%`), mudo, saída de áudio PipeWire, presets de **EQ 5 bandas ao vivo** (incluindo seus presets customizados), brilho e perfil térmico.
+  - `curl -fsSL http://<IP>:8088/api/apps/quickcontrol/install.sh | bash`
+- **ReimsBox Battery (`ReimsBoxBattery.app`, notebook):** ícone + `%` na barra de menus, **consumo/carga em W** (**Mostrar W na barra**), saúde (%), RPM da ventoinha, slider de brilho, limite de carga e perfil térmico (se oculta automaticamente em desktops sem bateria).
+  - `curl -fsSL http://<IP>:8088/api/apps/battery/install.sh | bash`
 
 ---
 
 ## Solução de problemas rápida
 
 - **Algo saiu errado (áudio, Wi-Fi, monitor, permissões, boot):** `reimsbox repair`.
-- **Wi-Fi sumiu / `wlo1` "não disponível" no NetworkManager:** `~/reims-book/scripts/enable-wifi-nm.sh --yes` e reinicie.
-- **Tela preta ou resolução errada:** `~/reims-book/scripts/configure-display.sh --apply-hz` e confira `borderless = true` no `vm.toml`.
-- **Brilho `Fn` sem efeito:** `~/reims-book/scripts/enable-laptop-controls.sh` (libera `/sys/class/backlight` para o grupo `video`) e faça logout/login.
+- **Wi-Fi sumiu / `wlo1` "não disponível" no NetworkManager:** `~/reims-box/scripts/enable-wifi-nm.sh --yes` e reinicie.
+- **Tela preta ou resolução errada:** `~/reims-box/scripts/configure-display.sh --apply-hz` e confira `borderless = true` no `vm.toml`.
+- **Brilho `Fn` sem efeito:** `~/reims-box/scripts/enable-laptop-controls.sh` (libera `/sys/class/backlight` para o grupo `video`) e faça logout/login.
 - **Pequeno delay no áudio:** ajuste `128 / 256 / 512 / 1024` na aba **Áudio**.
 - **Sem som ou mudo abaixo de ~55%:** `reimsbox repair` (sobe os mixers ALSA para `100% unmute`).
 - **Esqueci o PIN/senha do painel** (remove o `panel-auth.json`): `reimsbox --clear-pin && sudo systemctl restart reims-panel`.
@@ -264,15 +263,25 @@ App nativo leve em Swift (`~/Applications/ReimsBoxBattery.app`) que traz a bater
 ├── install.sh                    # Instalador completo (Intel/AMD/NVIDIA + kernel 7.3+ + Sway + painel + reims-ctl)
 ├── macos/
 │   ├── ReimsBattery.swift        # App macOS (bateria, W, brilho, limite de carga, perfil termico)
-│   └── install-battery-menubar.sh # Compila, assina (ad-hoc) e cria LaunchAgent no macOS
+│   ├── ReimsQuickControl.swift   # App macOS (volume PipeWire, saida, EQ ao vivo, brilho, perfil termico)
+│   ├── install-battery-menubar.sh
+│   └── install-quickcontrol-menubar.sh
 ├── panel/
-│   ├── app.py                    # Painel web/API (Python stdlib, offline)
+│   ├── app.py                    # Servidor HTTP/HTTPS e roteador da API (Python stdlib, offline)
+│   ├── paths.py                  # Caminhos ~/.config/reims-box (migracao automatica de reims-book)
+│   ├── vm.py                     # VMs, vm.toml, snapshots, onboarding Auto-macOS e seguranca de RAM
+│   ├── display.py                # Brilho, EDID/DRM e multi-monitor Sway / wlr-randr
+│   ├── audio.py                  # PipeWire, EQ 5 bandas ao vivo (pw-cli), teclas de volume e mic
+│   ├── network.py                # Wi-Fi (nmcli), Wireless/BT na VM e Port-Forward em 1 clique
+│   ├── system.py                 # Terminal, saude, bateria/termico, Apps, reims-ctl e rollback
 │   ├── backup.py                 # Backup/restore portavel de VMs (.reimsbackup)
-│   ├── security.py               # HTTPS :8443, usuario/senha, rate-limit, headers
+│   ├── security.py               # HTTPS :8443, usuario/senha, protecao LAN, rate-limit, headers
 │   ├── telemetry.py              # Telemetria de GPU, ventoinhas, sensores e CPU
 │   ├── reims-panel.service       # Service systemd do painel
 │   └── static/                   # Interface Tahoe Liquid Glass (index.html, style.css, app.js)
 ├── scripts/
+│   ├── lib-sudo.sh               # Helper compartilhado de privilegios sudo e keepalive
+│   ├── lib-paths.sh              # Padronizacao de caminhos reims-box com fallback reims-book
 │   ├── setup-all.sh              # Setup/reparo unificado e idempotente ('reimsbox repair')
 │   ├── reimsbox-cli.py           # CLI interativa (comando global 'reimsbox')
 │   ├── update.sh                 # Atualizador do ReimsBox e do motor reims-ctl

@@ -4,15 +4,16 @@ set -euo pipefail
 # Aplica ajustes seguros de sysctl no host Debian 13 para melhor fluidez de VMs KVM + Vulkan.
 # Uso: ./scripts/apply-host-tuning.sh
 
-if [[ "${EUID}" -eq 0 ]]; then
-  echo "Erro: execute como usuario comum (nao root). O script pedira sudo quando necessario."
-  exit 1
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib-sudo.sh
+source "${SCRIPT_DIR}/lib-sudo.sh"
+
+reims_require_non_root
 
 CONF="/etc/sysctl.d/99-reimsbox-tuning.conf"
 
 echo "==> Aplicando otimizacoes seguras de kernel em ${CONF}..."
-sudo tee "${CONF}" >/dev/null <<'EOF'
+reims_sudo_write 0644 "${CONF}" <<'EOF'
 # ReimsBox: otimizacoes seguras para KVM + reims-vgpu (Vulkan)
 # Reduz swap agressivo para manter a RAM da VM sempre quente
 vm.swappiness = 10
@@ -27,24 +28,23 @@ vm.max_map_count = 1048576
 kernel.printk = 3 4 1 3
 EOF
 
-sudo sysctl -p "${CONF}"
+reims_sudo sysctl -p "${CONF}"
 
 # Transparent Hugepages em modo madvise (melhora desempenho KVM sem desperdicar RAM)
 if [[ -w /sys/kernel/mm/transparent_hugepage/enabled ]] || [[ -f /sys/kernel/mm/transparent_hugepage/enabled ]]; then
-  echo madvise | sudo tee /sys/kernel/mm/transparent_hugepage/enabled >/dev/null 2>&1 || true
+  echo madvise | reims_sudo tee /sys/kernel/mm/transparent_hugepage/enabled >/dev/null 2>&1 || true
   if [[ -d /etc/tmpfiles.d ]]; then
-    sudo tee /etc/tmpfiles.d/reimsbox-thp.conf >/dev/null <<'EOF'
+    reims_sudo_write 0644 /etc/tmpfiles.d/reimsbox-thp.conf <<'EOF'
 w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise
 EOF
   fi
 fi
 
-# Desativa damon_stat (apenas telemetria de RAM ligada por padrao no kernel 7.3+ backports;
-# evita kdamond.0 queimando ~5-8% de CPU e bateria varrendo a RAM da VM sem ganho funcional).
+# Desativa damon_stat (telemetria de RAM ligada por padrao no kernel 7.3+ backports)
 if [[ -f /sys/module/damon_stat/parameters/enabled ]]; then
-  echo N | sudo tee /sys/module/damon_stat/parameters/enabled >/dev/null 2>&1 || true
+  echo N | reims_sudo tee /sys/module/damon_stat/parameters/enabled >/dev/null 2>&1 || true
   if [[ -d /etc/tmpfiles.d ]]; then
-    sudo tee /etc/tmpfiles.d/reimsbox-damon.conf >/dev/null <<'EOF'
+    reims_sudo_write 0644 /etc/tmpfiles.d/reimsbox-damon.conf <<'EOF'
 w /sys/module/damon_stat/parameters/enabled - - - - N
 EOF
   fi
@@ -54,14 +54,14 @@ fi
 ZRAM_CONF="/etc/systemd/zram-generator.conf"
 if dpkg -s systemd-zram-generator >/dev/null 2>&1 || [[ -x /usr/lib/systemd/system-generators/zram-generator ]]; then
   echo "==> Configurando zram (zstd) em ${ZRAM_CONF}..."
-  sudo tee "${ZRAM_CONF}" >/dev/null <<'EOF'
+  reims_sudo_write 0644 "${ZRAM_CONF}" <<'EOF'
 [zram0]
 zram-size = min(ram / 2, 4096)
 compression-algorithm = zstd
 swap-priority = 100
 EOF
-  sudo systemctl daemon-reload
-  sudo systemctl start systemd-zram-setup@zram0.service >/dev/null 2>&1 || true
+  reims_sudo systemctl daemon-reload
+  reims_sudo systemctl start systemd-zram-setup@zram0.service >/dev/null 2>&1 || true
 else
   echo "AVISO: systemd-zram-generator nao instalado; pulei zram (instale com: sudo apt-get install -y systemd-zram-generator)."
 fi
@@ -69,13 +69,12 @@ fi
 # Limita uso de RAM e disco do journald
 JOURNAL_CONF="/etc/systemd/journald.conf.d/10-reimsbox.conf"
 echo "==> Limitando uso do systemd-journald em ${JOURNAL_CONF}..."
-sudo mkdir -p /etc/systemd/journald.conf.d
-sudo tee "${JOURNAL_CONF}" >/dev/null <<'EOF'
+reims_sudo_write 0644 "${JOURNAL_CONF}" <<'EOF'
 [Journal]
 RuntimeMaxUse=16M
 SystemMaxUse=64M
 EOF
-sudo systemctl restart systemd-journald >/dev/null 2>&1 || true
+reims_sudo systemctl restart systemd-journald >/dev/null 2>&1 || true
 
 echo ""
 echo "Otimizacoes aplicadas com sucesso!"

@@ -3,18 +3,27 @@ set -uo pipefail
 
 # Executado uma unica vez no primeiro boot do Debian 13 instalado via ISO ReimsBox.
 # Exibe uma lista animada limpa de passos no terminal (estilo appliance),
-# gravando toda a saida detalhada em /var/log/reims-book-firstboot.log.
+# gravando toda a saida detalhada em /var/log/reims-box-firstboot.log.
 
-MARKER="/var/lib/reims-book-firstboot.done"
-FAILED_MARKER="/var/lib/reims-book-firstboot.failed"
+MARKER="/var/lib/reims-box-firstboot.done"
+LEGACY_MARKER="/var/lib/reims-book-firstboot.done"
+FAILED_MARKER="/var/lib/reims-box-firstboot.failed"
 STAGE_DIR="/var/lib/reimsbox/stages"
 STATE_JSON="/var/lib/reimsbox/state.json"
-LOG="/var/log/reims-book-firstboot.log"
+LOG="/var/log/reims-box-firstboot.log"
 SUDOERS_TMP="/etc/sudoers.d/99-reims-firstboot"
 TARGET_USER="reims"
-PROJECT_DIR="/home/${TARGET_USER}/reims-book"
+PROJECT_DIR="/home/${TARGET_USER}/reims-box"
 
-if [[ -f "${MARKER}" ]]; then
+for cand_dir in /home/*/reims-box /home/*/reims-book; do
+  if [[ -f "${cand_dir}/install.sh" ]]; then
+    PROJECT_DIR="${cand_dir}"
+    TARGET_USER="$(basename "$(dirname "${cand_dir}")")"
+    break
+  fi
+done
+
+if [[ -f "${MARKER}" || -f "${LEGACY_MARKER}" ]]; then
   exit 0
 fi
 

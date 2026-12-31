@@ -1,0 +1,42 @@
+name: "Bug Report"
+description: "Relatar um erro ou falha no ReimsBox (painel, sessão Sway, áudio, Wi-Fi, ISO ou boot)"
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por ajudar a melhorar o **ReimsBox**! Preencha os campos abaixo (sem incluir senhas ou dados pessoais).
+  - type: input
+    id: hardware
+    attributes:
+      label: "Hardware (Modelo / CPU / GPU / RAM)"
+      description: "Ex.: Samsung Galaxy Book2 (i5-1235U, Intel Iris Xe, 16 GB RAM) ou Desktop Ryzen 5600G + RTX 4060"
+      placeholder: "CPU + GPU + RAM + Notebook/Desktop"
+    validations:
+      required: true
+  - type: dropdown
+    id: macos_version
+    attributes:
+      label: "Versão do macOS na VM"
+      options:
+        - "macOS Sequoia (15)"
+        - "macOS Tahoe (26)"
+        - "Falha antes de subir a VM (ISO / First-boot / Host Debian)"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: "O que aconteceu?"
+      description: "Descreva o problema de forma objetiva e como reproduzir."
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: "Diagnóstico do host (reims-ctl doctor / logs)"
+      description: "No terminal ou aba Terminal do painel, rode: `uname -a && reims-ctl --version && reims-ctl doctor`"
+      render: shell
+    validations:
+      required: false

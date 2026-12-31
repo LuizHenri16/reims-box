@@ -15,7 +15,7 @@ sudo ./iso/build-live-iso.sh --reims-tarball ~/reims-ctl-linux-x86_64.tar.gz
 
 Este diretorio tambem mantem o remaster da **ISO oficial do Debian 13 (netinst)** injetando:
 - **`preseed.cfg`** — instalacao minima automatica (sem GNOME/KDE, com SSH e firmware `non-free-firmware`).
-- **`reims-book/`** — todos os scripts e o painel web (`app.py`).
+- **`reims-box/`** — todos os scripts e o painel web (`app.py`).
 - **`reims-firstboot.service`** — roda o `install.sh` automaticamente no primeiro boot (assim que houver rede).
 
 ## Gerar a ISO (em Linux ou WSL2)
@@ -45,5 +45,5 @@ sudo apt-get update && sudo apt-get install -y xorriso curl
    - O `os-prober` ja vai incluido e habilitado no GRUB para manter o Windows no menu de boot.
 4. Usuario padrao criado: **`reims`** / senha: **`reims`** (troque depois com `passwd`).
 5. No primeiro boot com internet (cabo Ethernet recomendado), o servico `reims-firstboot` executa automaticamente o `install.sh`.
-   - Para acompanhar o log: `tail -f /var/log/reims-book-firstboot.log`
-   - Se o primeiro boot estiver sem internet, conecte via `./reims-book/scripts/connect-wifi.sh "REDE" "SENHA"` e rode `cd ~/reims-book && ./install.sh`.
+   - Para acompanhar o log: `tail -f /var/log/reims-box-firstboot.log`
+   - Se o primeiro boot estiver sem internet, conecte via `./reims-box/scripts/connect-wifi.sh "REDE" "SENHA"` e rode `cd ~/reims-box && ./install.sh`.

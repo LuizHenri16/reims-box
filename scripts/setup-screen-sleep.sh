@@ -2,17 +2,21 @@
 set -euo pipefail
 
 # Desliga de verdade o backlight da tela fisica apos X minutos de inatividade
-# usando swayidle + wlopm no Wayland (labwc).
+# usando swayidle no Wayland (Sway ou wlopm no labwc).
 # Uso:
 #   ./scripts/setup-screen-sleep.sh 10     # desliga a tela apos 10 minutos
 #   ./scripts/setup-screen-sleep.sh --off  # desativa o desligamento automatico da tela
 
-if [[ "${EUID}" -eq 0 ]]; then
-  echo "Erro: execute como usuario comum (nao root). O script pedira sudo quando necessario."
-  exit 1
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib-sudo.sh
+source "${SCRIPT_DIR}/lib-sudo.sh"
+# shellcheck source=scripts/lib-paths.sh
+source "${SCRIPT_DIR}/lib-paths.sh"
 
-CFG_DIR="${HOME}/.config/reims-book"
+reims_require_non_root
+reims_init_paths
+
+CFG_DIR="${REIMS_CFG_DIR}"
 SLEEP_FILE="${CFG_DIR}/screen-sleep-mins"
 ARG="${1:-10}"
 
@@ -30,11 +34,11 @@ if ! [[ "${ARG}" =~ ^[0-9]+$ ]] || [[ "${ARG}" -lt 1 ]]; then
 fi
 
 echo "==> Instalando swayidle (e wlopm apenas se Sway nao estiver presente)..."
-sudo apt-get update
+reims_sudo apt-get update
 if command -v sway >/dev/null 2>&1; then
-  sudo apt-get install -y swayidle
+  reims_sudo apt-get install -y swayidle
 else
-  sudo apt-get install -y swayidle wlopm
+  reims_sudo apt-get install -y swayidle wlopm
 fi
 
 echo "${ARG}" > "${SLEEP_FILE}"

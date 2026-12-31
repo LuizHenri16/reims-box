@@ -25,6 +25,11 @@ jobs:
         run: |
           find . -name "*.py" -not -path "./.git/*" -type f -print0 | xargs -0 python3 -m py_compile
 
+      - name: Check JavaScript syntax
+        run: |
+          node --check panel/static/app.js
+          node --check iso/live-installer/static/app.js
+
       - name: Run Python unit tests
         run: |
           python3 -m unittest discover -s tests -v
@@ -61,7 +66,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Compile ReimsBattery.swift
+      - name: Compile macOS Menu Bar Apps (ReimsBattery & ReimsQuickControl)
         run: |
           swiftc -O -framework Cocoa macos/ReimsBattery.swift -o /tmp/ReimsBoxBattery
-          ls -lh /tmp/ReimsBoxBattery
+          swiftc -O -framework Cocoa macos/ReimsQuickControl.swift -o /tmp/ReimsBoxQuickControl
+          ls -lh /tmp/ReimsBoxBattery /tmp/ReimsBoxQuickControl

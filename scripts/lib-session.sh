@@ -111,7 +111,14 @@ reims_prepare_display_rc() {
 }
 
 reims_session_log_file() {
-  local state_dir="${HOME}/.local/state/reims-book"
+  local lib_dir
+  lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -f "${lib_dir}/lib-paths.sh" ]]; then
+    # shellcheck source=scripts/lib-paths.sh
+    source "${lib_dir}/lib-paths.sh"
+    reims_init_paths
+  fi
+  local state_dir="${REIMS_STATE_DIR:-${HOME}/.local/state/reims-box}"
   mkdir -p "${state_dir}"
   echo "${state_dir}/last-session.log"
 }

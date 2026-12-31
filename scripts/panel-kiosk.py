@@ -9,8 +9,13 @@ import sys
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
+_PANEL_DIR = str(Path(__file__).resolve().parent.parent / "panel")
+if _PANEL_DIR not in sys.path:
+    sys.path.insert(0, _PANEL_DIR)
+import paths as reims_paths  # noqa: E402
+
 DEFAULT_URL = os.environ.get("REIMS_PANEL_URL", "http://127.0.0.1:8088")
-LAUNCH_FLAG = Path.home() / ".local" / "state" / "reims-book" / "kiosk-launch-vm"
+LAUNCH_FLAG = reims_paths.resolve_state_dir() / "kiosk-launch-vm"
 
 try:
     import gi

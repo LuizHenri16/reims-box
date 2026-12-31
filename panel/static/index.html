@@ -177,7 +177,7 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title" id="heroHost">reims-book</h2>
+                <h2 class="card-title" id="heroHost">reims-box</h2>
                 <p class="card-sub" id="heroGpu">Verificando GPU Vulkan...</p>
               </div>
               <span class="status-pill ok" id="heroPill"><span class="dot"></span>Pronto</span>
@@ -489,13 +489,15 @@
             </div>
             <div class="slider-box">
               <div class="slider-head"><span>Memória RAM</span><strong id="ramVal">10 GB</strong></div>
-              <input id="ramGb" type="range" min="2" max="16" value="10" oninput="ramVal.textContent=this.value+' GB'">
+              <input id="ramGb" type="range" min="2" max="16" value="10" oninput="ramVal.textContent=this.value+' GB'; updateRamSafetyUi('create')">
             </div>
             <div class="slider-box">
               <div class="slider-head"><span>Tamanho do Disco</span><strong id="diskVal">80 GB</strong></div>
               <input id="diskGb" type="range" min="32" max="512" step="8" value="80" oninput="diskVal.textContent=this.value+' GB'">
             </div>
           </div>
+
+          <div id="createRamWarn" class="callout" style="display:none;margin-bottom:14px"></div>
 
           <div class="btn-row">
             <button class="btn primary" style="flex:1" onclick="createVm()">Baixar e Criar VM</button>
@@ -556,6 +558,13 @@
                 <button class="btn sm" data-q="1024" onclick="setQuantum(1024)">1024</button>
               </div>
             </div>
+            <div style="margin-top:12px">
+              <label class="field-lbl">Teclas físicas de volume (Fn / multimídia)</label>
+              <div class="btn-row" id="volKeysBtns">
+                <button class="btn sm" data-vk="macos" onclick="setVolumeKeysMode('macos')">Passar ao macOS</button>
+                <button class="btn sm" data-vk="host" onclick="setVolumeKeysMode('host')">PipeWire do Host</button>
+              </div>
+            </div>
           </div>
 
           <div class="card">
@@ -614,7 +623,7 @@
             <button class="btn sm" style="width:100%;margin-top:8px" onclick="window.location='/api/audio/eq/export'">Baixar backup de presets (JSON)</button>
             <div class="callout" style="margin-top:12px">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-              <div>Ao aplicar o EQ, o PipeWire reinicia rapidamente (~1s). O preset <strong>Notebook</strong> ajuda bastante em alto-falantes finos.</div>
+              <div>Com o EQ já ativo, trocar presets ou bandas atualiza <strong>ao vivo sem corte</strong> via <code>pw-cli</code> (só reinicia o PipeWire ao ligar/desligar o filtro). O preset <strong>Notebook</strong> ajuda bastante em alto-falantes finos.</div>
             </div>
           </div>
 
@@ -706,13 +715,14 @@
                 Verificar
               </button>
             </div>
-            <div class="btn-row">
+            <div class="btn-row" style="flex-wrap:wrap">
               <button class="btn primary sm" onclick="withLoading(this, () => runReimsUpdate(false))">
                 <svg class="ico-pop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
                 Atualizar ReimsBox
               </button>
               <button class="btn sm" onclick="withLoading(this, () => runReimsUpdate(true))">Atualizar + reims-ctl</button>
               <button class="btn sm" onclick="withLoading(this, runHostRepair)">Reparar tudo</button>
+              <button class="btn danger sm" id="rollbackBtn" style="display:none" onclick="withLoading(this, runReimsRollback)">Voltar versão</button>
             </div>
             <div class="callout" style="margin-top:12px">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -1056,7 +1066,7 @@
 
           <form class="term-input-row" onsubmit="event.preventDefault(); execTerminal();">
             <span class="term-prompt" id="termPrompt">$</span>
-            <input id="termCmdInput" type="text" autocomplete="off" spellcheck="false" placeholder="Digite um comando (ex.: ls -la, cat ~/.config/reims-book/display.json)" onkeydown="onTermKey(event)">
+            <input id="termCmdInput" type="text" autocomplete="off" spellcheck="false" placeholder="Digite um comando (ex.: ls -la, cat ~/.config/reims-box/display.json)" onkeydown="onTermKey(event)">
             <button class="btn primary sm" id="termRunBtn" type="submit">Executar</button>
           </form>
 
@@ -1105,9 +1115,10 @@
         </div>
         <div>
           <label class="field-lbl" for="editRam">RAM (GB)</label>
-          <input id="editRam" type="number" min="2" max="128" inputmode="numeric">
+          <input id="editRam" type="number" min="2" max="128" inputmode="numeric" oninput="updateRamSafetyUi('edit')">
         </div>
       </div>
+      <div id="editRamWarn" class="callout" style="display:none;margin-bottom:12px"></div>
       <div class="form-2">
         <div>
           <label class="field-lbl" for="editRes">Resolução</label>
@@ -1185,12 +1196,12 @@
   <!-- LOCK OVERLAY (quando PIN ou Usuário+Senha estiver ativo) -->
   <div id="lockOverlay" class="lock-overlay">
     <div class="lock-card">
-      <h2 class="card-title" style="margin-bottom:6px">ReimsBox Bloqueado</h2>
+      <h2 class="card-title" id="lockTitleTxt" style="margin-bottom:6px">ReimsBox Bloqueado</h2>
       <p class="card-sub" id="lockSubTxt" style="margin-bottom:16px">Digite seu PIN para acessar o painel</p>
       <input id="loginUser" type="text" placeholder="Usuário" autocomplete="username" style="display:none;margin-bottom:10px" onkeydown="if(event.key==='Enter') document.getElementById('loginPin').focus()">
       <input id="loginPin" type="password" placeholder="PIN" autocomplete="current-password" style="text-align:center;margin-bottom:10px" onkeydown="if(event.key==='Enter') doLogin()">
       <div id="loginErrTxt" style="display:none;color:var(--coral);font-size:.78rem;margin-bottom:10px"></div>
-      <button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>
+      <button class="btn primary" id="lockActionBtn" style="width:100%" onclick="doLogin()">Entrar</button>
     </div>
   </div>
 

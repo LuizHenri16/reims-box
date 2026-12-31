@@ -7,13 +7,19 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 URL="${1:-${REIMS_PANEL_URL:-http://127.0.0.1:8088}}"
+if [[ -f "${SCRIPT_DIR}/lib-paths.sh" ]]; then
+  # shellcheck source=scripts/lib-paths.sh
+  source "${SCRIPT_DIR}/lib-paths.sh"
+  reims_init_paths
+fi
 if [[ -f "${SCRIPT_DIR}/lib-session.sh" ]]; then
   # shellcheck source=/dev/null
   source "${SCRIPT_DIR}/lib-session.sh"
   reims_setup_session_env
 fi
 KIOSK="${SCRIPT_DIR}/panel-kiosk.py"
-LAUNCH_FLAG="${HOME}/.local/state/reims-book/kiosk-launch-vm"
+STATE_D="${REIMS_STATE_DIR:-${HOME}/.local/state/reims-box}"
+LAUNCH_FLAG="${STATE_D}/kiosk-launch-vm"
 
 if ! python3 -c "import gi; gi.require_version('Gtk', '3.0')" >/dev/null 2>&1; then
   echo "Erro: dependencias do WebKitGTK ausentes."
@@ -105,7 +111,7 @@ if [[ -f "${LAUNCH_FLAG}" ]]; then
   TARGET_VM="$(tr -d '\r\n' < "${LAUNCH_FLAG}" 2>/dev/null || true)"
   rm -f "${LAUNCH_FLAG}"
   if [[ -n "${TARGET_VM}" && "${TARGET_VM}" =~ ^[A-Za-z0-9_-]+$ ]]; then
-    SKIP_POWEROFF="${HOME}/.local/state/reims-book/no-poweroff-once"
+    SKIP_POWEROFF="${STATE_D}/no-poweroff-once"
     rm -f "${SKIP_POWEROFF}"
     echo "==> Entregando tela cheia para a VM '${TARGET_VM}'..."
     if bash "${SCRIPT_DIR}/launch-vm.sh" "${TARGET_VM}"; then
