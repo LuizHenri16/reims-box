@@ -87,7 +87,7 @@ BIND = os.environ.get("REIMS_PANEL_BIND", "0.0.0.0")
 PORT = int(os.environ.get("REIMS_PANEL_PORT", "8088"))
 
 ENV = os.environ.copy()
-ENV["PATH"] = f"{HOME / '.cargo' / 'bin'}:{ENV.get('PATH', '/usr/bin:/bin')}"
+ENV["PATH"] = f"{HOME / 'reims-ctl' / 'bin'}:{HOME / '.cargo' / 'bin'}:{ENV.get('PATH', '/usr/bin:/bin')}"
 _UID = os.getuid() if hasattr(os, "getuid") else 1000
 _RUN_DIR = Path(f"/run/user/{_UID}")
 ENV.setdefault("XDG_RUNTIME_DIR", str(_RUN_DIR))

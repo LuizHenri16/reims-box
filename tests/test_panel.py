@@ -1332,6 +1332,48 @@ class TestRoadmapSprintFeatures(unittest.TestCase):
             finally:
                 srv.close()
 
+    def test_update_sh_switches_cargo_symlink_to_prebuilt_nightly(self) -> None:
+        import os
+        import subprocess
+
+        upd = ROOT / "scripts" / "update.sh"
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            cargo_dir = home / ".cargo" / "bin"
+            prebuilt_dir = home / "reims-ctl" / "bin"
+            cargo_dir.mkdir(parents=True)
+            prebuilt_dir.mkdir(parents=True)
+            (home / "reims-ctl" / "VERSION").write_text("2027-01-01.3c16040\n", encoding="utf-8")
+
+            old_bin = cargo_dir / "reims-ctl"
+            old_bin.write_text("#!/usr/bin/env bash\necho 'reims-ctl 2026-12-30.fab29bb'\n", encoding="utf-8")
+            os.chmod(old_bin, 0o755)
+
+            new_bin = prebuilt_dir / "reims-ctl"
+            new_bin.write_text(
+                "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"update\" ]; then echo 'updated'; exit 0; fi\necho 'reims-ctl 2027-01-01.3c16040'\n",
+                encoding="utf-8",
+            )
+            os.chmod(new_bin, 0o755)
+
+            env = {
+                **os.environ,
+                "HOME": str(home),
+                "PATH": f"{cargo_dir}:/usr/bin:/bin",
+            }
+            res = subprocess.run(
+                ["bash", str(upd), "--reims-only", "--reims-mode", "nightly"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            self.assertTrue(old_bin.is_symlink())
+            self.assertEqual(old_bin.resolve(), new_bin.resolve())
+            self.assertTrue((cargo_dir / "reims-ctl.source.bak").is_file())
+            self.assertIn("2027-01-01.3c16040", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
