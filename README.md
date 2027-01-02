@@ -74,7 +74,7 @@ Transforme qualquer **desktop ou notebook x86-64** (**Intel**, **AMD Radeon** ou
 
 | Dispositivo | GPU / Monitor | macOS | Destaques |
 | --- | --- | --- | --- |
-| **Samsung Galaxy Book2** (`i5-1235U`, 16 GB RAM) | Intel Iris Xe · `1920×1080` | **Sequoia (15.8.5)** | Uso diário fluido, Wi-Fi/Bluetooth na VM, áudio SOF, brilho `Fn`, **ReimsBox Battery** na barra de menus |
+| **Samsung Galaxy Book2** (`i5-1235U`, 16 GB RAM, SSD SATA) | Intel Iris Xe · `1920×1080` | **Tahoe (26.7.5)** / Sequoia (15.8.5) | Uso diário fluido (próximo ao Ubuntu nativo), **gestos completos no Tahoe**, Wi-Fi/BT na VM, áudio SOF, brilho `Fn`, **ReimsBox Battery** na barra de menus |
 | **Desktop** (ASUS, GPU dedicada RTX) | NVIDIA (`nvidia-open`) · `180 Hz` | **Tahoe (26)** @ **120 Hz** | **~93.518 Metal** · **~8.500 Multi-Core** (Geekbench) |
 
 ---
@@ -83,7 +83,7 @@ Transforme qualquer **desktop ou notebook x86-64** (**Intel**, **AMD Radeon** ou
 
 | Item | Situação |
 | --- | --- |
-| **Gestos do trackpad** | Scroll de 2 dedos com inércia funciona. Swipe lateral, pinça/rotação e gestos de 3/4 dedos ainda **não chegam ao macOS** no Sway: acompanhando upstream [`reims-vgpu#442`](https://github.com/steelbrain/reims-vgpu/issues/442). |
+| **Gestos do trackpad** | **Funcionando no macOS 26 (Tahoe)** com Sway `1.10` + `reims-ctl >= 2027-01-01.3c16040` (scroll + inércia, swipe lateral, pinça/rotação e 3/4 dedos). No **macOS 15.8.5 (Sequoia)** apenas scroll de 2 dedos + inércia funcionam por enquanto — acompanhando upstream [`reims-vgpu#442`](https://github.com/steelbrain/reims-vgpu/issues/442). |
 | **AirDrop** | Desativado pelo `reims-vgpu` enquanto o host usa a placa Wi-Fi Intel (`iwlmvm`); só funciona com o host no cabo. |
 | **180 Hz no Tahoe** | O Tahoe oferece só `60 Hz` acima de certo limite no mesmo monitor em que o Sequoia pega `180 Hz` ([`reims-vgpu#252`](https://github.com/steelbrain/reims-vgpu/issues/252)). Use **`120 Hz`** no painel. |
 | **Bateria nativa no macOS** | Sem *passthrough* ACPI (`BAT0`) ainda; o **ReimsBox Battery** cobre a lacuna. |
