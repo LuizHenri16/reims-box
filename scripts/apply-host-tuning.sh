@@ -22,8 +22,12 @@ vm.vfs_cache_pressure = 100
 # Melhora fluidez de I/O em discos qcow2 evitando engasgos por flush grande
 vm.dirty_background_ratio = 5
 vm.dirty_ratio = 15
-# Garante margem de mapeamentos de memoria para Vulkan / QEMU
-vm.max_map_count = 1048576
+# Otimiza zram (RAM): le 1 pagina por vez (sem read-ahead de 8 paginas de HD)
+vm.page-cluster = 0
+# Evita compactacao proativa de memoria em background causando micro-engasgos na VM
+vm.compaction_proactiveness = 0
+# Garante margem de mapeamentos de memoria para Vulkan / QEMU (recomendado upstream)
+vm.max_map_count = 2097152
 # Silencia avisos inofensivos de ACPI da BIOS no console (ex.: acpi-fan)
 kernel.printk = 3 4 1 3
 EOF

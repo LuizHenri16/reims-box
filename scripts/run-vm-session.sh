@@ -5,7 +5,7 @@ set -euo pipefail
 # o processo da VM estiver rodando. Quando o macOS desliga, o script termina e
 # o labwc -S fecha junto de forma limpa.
 
-export PATH="${HOME}/.cargo/bin:${PATH}"
+export PATH="${HOME}/reims-ctl/bin:${HOME}/.cargo/bin:${PATH}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "${SCRIPT_DIR}/lib-paths.sh" ]]; then
   # shellcheck source=scripts/lib-paths.sh
@@ -204,6 +204,18 @@ if [[ -x "${SCRIPT_DIR}/configure-display.sh" ]]; then
         HZ_INT="${REIMS_VGPU_WINDOW_REFRESH_RATE%%.*}"
         if [[ "${HZ_INT}" =~ ^[0-9]+$ && "${HZ_INT}" -le 61 ]]; then
           sleep 60
+          continue
+        fi
+      fi
+      # Em tela unica estavel (<= 61Hz) na tomada, evita acordar python3/swaymsg a cada 10s
+      if [[ "${CONN_COUNT}" -le 1 && "${PREV_ACT}" -le 1 ]]; then
+        HZ_INT="${REIMS_VGPU_WINDOW_REFRESH_RATE%%.*}"
+        if [[ -z "${HZ_INT}" || ( "${HZ_INT}" =~ ^[0-9]+$ && "${HZ_INT}" -le 61 ) ]]; then
+          sleep 30
+          if [[ -f "${SLEEP_FLAG}" ]]; then
+            continue
+          fi
+          bash "${SCRIPT_DIR}/configure-display.sh" --ensure-hz >/dev/null 2>&1 || true
           continue
         fi
       fi

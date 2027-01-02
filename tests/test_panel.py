@@ -1374,6 +1374,29 @@ class TestRoadmapSprintFeatures(unittest.TestCase):
             self.assertTrue((cargo_dir / "reims-ctl.source.bak").is_file())
             self.assertIn("2027-01-01.3c16040", res.stdout)
 
+    def test_perf_tuning_and_iso_slimming_contracts(self):
+        import subprocess
+
+        root = Path(__file__).resolve().parent.parent
+        tuning = (root / "scripts" / "apply-host-tuning.sh").read_text(encoding="utf-8")
+        self.assertIn("vm.max_map_count = 2097152", tuning)
+        self.assertIn("vm.page-cluster = 0", tuning)
+        self.assertIn("vm.compaction_proactiveness = 0", tuning)
+
+        session = (root / "scripts" / "run-vm-session.sh").read_text(encoding="utf-8")
+        self.assertIn('export PATH="${HOME}/reims-ctl/bin:${HOME}/.cargo/bin:${PATH}"', session)
+        self.assertIn("sleep 30", session)
+
+        build_iso = (root / "iso" / "build-live-iso.sh").read_text(encoding="utf-8")
+        self.assertIn("--no-gparted", build_iso)
+        self.assertIn("rm -rf /usr/share/doc/* /usr/share/man/*", build_iso)
+        self.assertIn('! -name "pt_BR"', build_iso)
+
+        bench = root / "scripts" / "bench-host.sh"
+        res = subprocess.run(["bash", str(bench), "mac"], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("## Snapshot de Desempenho", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

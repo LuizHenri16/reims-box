@@ -13,13 +13,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 OUTPUT_ISO="${SCRIPT_DIR}/reimsbox-live-debian13-amd64.iso"
 REIMS_TARBALL=""
+INCLUDE_GPARTED=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUTPUT_ISO="$2"; shift 2 ;;
     --reims-tarball) REIMS_TARBALL="$2"; shift 2 ;;
+    --no-gparted) INCLUDE_GPARTED=0; shift ;;
     -h|--help)
-      echo "Uso: sudo ./iso/build-live-iso.sh [--out saida.iso] [--reims-tarball reims-ctl.tar.gz]"
+      echo "Uso: sudo ./iso/build-live-iso.sh [--out saida.iso] [--reims-tarball reims-ctl.tar.gz] [--no-gparted]"
       exit 0
       ;;
     *) echo "Argumento desconhecido: $1"; exit 1 ;;
@@ -60,12 +62,18 @@ for mp in dev dev/pts proc sys run; do
   mount --bind "/${mp}" "${CHROOT_DIR}/${mp}"
 done
 
-chroot "${CHROOT_DIR}" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pipefail -c '
+GPARTED_PKG="gparted"
+if [[ "${INCLUDE_GPARTED}" -eq 0 ]]; then
+  echo " -> Modo enxuto: omitindo gparted (usando parted + instalador visual)."
+  GPARTED_PKG=""
+fi
+
+chroot "${CHROOT_DIR}" /usr/bin/env DEBIAN_FRONTEND=noninteractive GPARTED_PKG="${GPARTED_PKG}" bash -euo pipefail -c '
   apt-get update
   apt-get install -y --no-install-recommends \
-    linux-image-amd64 live-boot systemd-sysv sudo curl git python3 ca-certificates \
+    linux-image-amd64 live-boot systemd-sysv sudo curl python3 ca-certificates \
     sway xwayland python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
-    network-manager wpasupplicant rfkill parted gparted dosfstools e2fsprogs squashfs-tools os-prober \
+    network-manager wpasupplicant rfkill parted ${GPARTED_PKG} dosfstools e2fsprogs squashfs-tools os-prober \
     grub-efi-amd64-bin grub-pc-bin grub2-common efibootmgr pciutils usbutils \
     udev util-linux fonts-dejavu-core seatd dbus dbus-user-session libpam-systemd \
     xkb-data mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 \
@@ -73,6 +81,14 @@ chroot "${CHROOT_DIR}" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pip
     firmware-iwlwifi firmware-realtek firmware-atheros
   apt-get clean
   rm -rf /var/lib/apt/lists/*
+  # Enxuga documentacao, manpages, locales nao usados e checksums dpkg dentro da ISO Live
+  rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/share/lintian/* /usr/share/groff/*
+  rm -f /var/lib/dpkg/info/*.md5sums
+  if [[ -d /usr/share/locale ]]; then
+    find /usr/share/locale -mindepth 1 -maxdepth 1 -type d \
+      ! -name "en" ! -name "en_US" ! -name "pt" ! -name "pt_BR" \
+      -exec rm -rf {} +
+  fi
   systemctl enable seatd dbus wpa_supplicant NetworkManager >/dev/null 2>&1 || true
   echo "reimsbox-live" > /etc/hostname
   id -u live >/dev/null 2>&1 || useradd -m -s /bin/bash live
