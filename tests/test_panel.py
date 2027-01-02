@@ -1397,6 +1397,28 @@ class TestRoadmapSprintFeatures(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("## Snapshot de Desempenho", res.stdout)
 
+    def test_panel_sudo_askpass_contracts(self):
+        root = Path(__file__).resolve().parent.parent
+        lib_sudo = (root / "scripts" / "lib-sudo.sh").read_text(encoding="utf-8")
+        self.assertIn("SUDO_ASKPASS", lib_sudo)
+        self.assertIn("sudo -A", lib_sudo)
+
+        index_html = (root / "panel" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="sudoBackdrop"', index_html)
+        self.assertIn('id="sudoPasswordInput"', index_html)
+        self.assertIn("runApplyTuning", index_html)
+
+        app_js = (root / "panel" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("/api/system/sudo-status", app_js)
+        self.assertIn("/api/system/apply-tuning", app_js)
+        self.assertIn("askSudoPassword", app_js)
+
+        app_py = (root / "panel" / "app.py").read_text(encoding="utf-8")
+        self.assertIn("/api/system/sudo-status", app_py)
+        self.assertIn("/api/system/apply-tuning", app_py)
+        self.assertIn("def prepare_sudo_askpass", app_py)
+        self.assertIn("def sudo_needs_password", app_py)
+
 
 if __name__ == "__main__":
     unittest.main()

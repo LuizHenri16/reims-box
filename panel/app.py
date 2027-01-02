@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http import HTTPStatus
@@ -509,14 +510,73 @@ def read_log_tail(max_chars: int = 14000) -> str:
         return ""
 
 
+def sudo_needs_password() -> bool:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return False
+    try:
+        res = subprocess.run(["sudo", "-n", "true"], env=ENV, capture_output=True, timeout=3, check=False)
+        return res.returncode != 0
+    except (OSError, subprocess.SubprocessError):
+        return True
+
+
+def prepare_sudo_askpass(password: str | None) -> tuple[dict[str, str], Callable[[], None] | None, str]:
+    """Valida senha sudo via stdin e cria SUDO_ASKPASS efemero (0700/0600).
+
+    A senha nunca entra em argv, logs ou respostas JSON, e o diretorio temporario
+    e removido assim que a tarefa em background termina.
+    """
+    if not sudo_needs_password():
+        return {}, None, ""
+    if not password:
+        return {}, None, "Senha sudo necessária para executar esta ação pelo painel."
+    try:
+        check = subprocess.run(
+            ["sudo", "-S", "-k", "-p", "", "true"],
+            input=password + "\n",
+            text=True,
+            env=ENV,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {}, None, "Tempo esgotado ao validar a senha sudo."
+    except OSError as exc:
+        return {}, None, f"Falha ao executar sudo: {exc}"
+    if check.returncode != 0:
+        return {}, None, "Senha sudo incorreta."
+
+    ask_dir = tempfile.mkdtemp(prefix="reims-sudo-")
+    os.chmod(ask_dir, 0o700)
+    pw_path = Path(ask_dir) / "pw"
+    script_path = Path(ask_dir) / "askpass.sh"
+    try:
+        pw_path.write_text(password + "\n", encoding="utf-8")
+        os.chmod(pw_path, 0o600)
+        script_path.write_text(f"#!/usr/bin/env bash\ncat '{pw_path}'\n", encoding="utf-8")
+        os.chmod(script_path, 0o700)
+    except OSError as exc:
+        shutil.rmtree(ask_dir, ignore_errors=True)
+        return {}, None, f"Falha ao preparar autenticação sudo: {exc}"
+
+    def _cleanup() -> None:
+        shutil.rmtree(ask_dir, ignore_errors=True)
+
+    return {"SUDO_ASKPASS": str(script_path)}, _cleanup, ""
+
+
 def start_background_task(
     name: str,
     cmd: list[str],
     extra_env: dict[str, str] | None = None,
     restart_panel_on_ok: bool = False,
+    cleanup_fn: Callable[[], None] | None = None,
 ) -> tuple[bool, str]:
     with TASK_LOCK:
         if TASK_STATE["running"]:
+            if cleanup_fn:
+                cleanup_fn()
             return False, f"Já existe uma tarefa em execução: {TASK_STATE['name']}"
         TASK_STATE.update(
             {
@@ -549,6 +609,11 @@ def start_background_task(
             LOG_FILE.write_text(f"Comando não encontrado: {exc}\n", encoding="utf-8")
             code = 127
         finally:
+            if cleanup_fn:
+                try:
+                    cleanup_fn()
+                except Exception:
+                    pass
             with TASK_LOCK:
                 TASK_STATE["running"] = False
                 TASK_STATE["exit_code"] = code
@@ -1001,6 +1066,10 @@ echo "{display_name} instalado/atualizado na barra de menus!"
                         self.wfile.write(chunk)
             except OSError:
                 pass
+            return
+
+        if path == "/api/system/sudo-status":
+            self.send_json({"needs_password": sudo_needs_password()})
             return
 
         if path == "/api/system/update-check":
@@ -1888,25 +1957,65 @@ echo "================================================================"
             return
 
         if path == "/api/system/repair":
+            sudo_env, sudo_cleanup, sudo_err = prepare_sudo_askpass(body.get("sudo_password"))
+            if sudo_err:
+                self.send_json({"error": sudo_err, "needs_sudo": True}, status=HTTPStatus.UNAUTHORIZED)
+                return
             repair_script = str(PROJECT_DIR / "scripts" / "setup-all.sh")
-            ok, msg = start_background_task("Reparar / Reaplicar Host", ["bash", repair_script, "--repair"])
+            ok, msg = start_background_task(
+                "Reparar / Reaplicar Host",
+                ["bash", repair_script, "--repair"],
+                extra_env=sudo_env,
+                cleanup_fn=sudo_cleanup,
+            )
             if not ok:
                 self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
                 return
             self.send_json({"ok": True, "message": "Reparo unificado iniciado! Acompanhe na aba Logs."})
             return
 
+        if path == "/api/system/apply-tuning":
+            sudo_env, sudo_cleanup, sudo_err = prepare_sudo_askpass(body.get("sudo_password"))
+            if sudo_err:
+                self.send_json({"error": sudo_err, "needs_sudo": True}, status=HTTPStatus.UNAUTHORIZED)
+                return
+            tuning_script = str(PROJECT_DIR / "scripts" / "apply-host-tuning.sh")
+            ok, msg = start_background_task(
+                "Aplicar otimizações do host",
+                ["bash", tuning_script],
+                extra_env=sudo_env,
+                cleanup_fn=sudo_cleanup,
+            )
+            if not ok:
+                self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
+                return
+            self.send_json({"ok": True, "message": "Aplicando otimizações do host! Acompanhe na aba Logs."})
+            return
+
         if path == "/api/system/update":
             upd_script = str(PROJECT_DIR / "scripts" / "update.sh")
             with_reims = bool(body.get("with_reims", False))
             reims_mode = str(body.get("reims_mode") or "").strip().lower()
+            sudo_env: dict[str, str] = {}
+            sudo_cleanup: Callable[[], None] | None = None
+            raw_pw = body.get("sudo_password")
+            if raw_pw:
+                sudo_env, sudo_cleanup, sudo_err = prepare_sudo_askpass(str(raw_pw))
+                if sudo_err:
+                    self.send_json({"error": sudo_err, "needs_sudo": True}, status=HTTPStatus.UNAUTHORIZED)
+                    return
             cmd = ["bash", upd_script]
             if reims_mode in ("auto", "stable", "nightly", "source"):
                 cmd += ["--reims-mode", reims_mode]
             elif with_reims:
                 cmd += ["--reims"]
+            task_env = {"REIMS_PANEL_SELF_UPDATE": "1", **sudo_env}
             ok, msg = start_background_task(
-                "Atualizar ReimsBox", cmd, extra_env={"REIMS_PANEL_SELF_UPDATE": "1"}, restart_panel_on_ok=True
+                "Atualizar ReimsBox",
+                cmd,
+                extra_env=task_env,
+                restart_panel_on_ok=True,
+                cleanup_fn=sudo_cleanup,
             )
             if not ok:
                 self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)
@@ -1920,12 +2029,21 @@ echo "================================================================"
             if not rb.get("available"):
                 self.send_json({"error": "Nenhum ponto de rollback disponível no momento."}, status=HTTPStatus.BAD_REQUEST)
                 return
+            sudo_env = {}
+            sudo_cleanup = None
+            raw_pw = body.get("sudo_password")
+            if raw_pw:
+                sudo_env, sudo_cleanup, sudo_err = prepare_sudo_askpass(str(raw_pw))
+                if sudo_err:
+                    self.send_json({"error": sudo_err, "needs_sudo": True}, status=HTTPStatus.UNAUTHORIZED)
+                    return
             upd_script = str(PROJECT_DIR / "scripts" / "update.sh")
             ok, msg = start_background_task(
                 f"Rollback ReimsBox ({rb['short']})",
                 ["bash", upd_script, "--rollback"],
-                extra_env={"REIMS_PANEL_SELF_UPDATE": "1"},
+                extra_env={"REIMS_PANEL_SELF_UPDATE": "1", **sudo_env},
                 restart_panel_on_ok=True,
+                cleanup_fn=sudo_cleanup,
             )
             if not ok:
                 self.send_json({"error": msg}, status=HTTPStatus.CONFLICT)

@@ -721,6 +721,7 @@
                 Atualizar ReimsBox
               </button>
               <button class="btn sm" onclick="withLoading(this, () => runReimsUpdate(true))">Atualizar + reims-ctl</button>
+              <button class="btn sm" onclick="withLoading(this, runApplyTuning)">Aplicar tuning</button>
               <button class="btn sm" onclick="withLoading(this, runHostRepair)">Reparar tudo</button>
               <button class="btn danger sm" id="rollbackBtn" style="display:none" onclick="withLoading(this, runReimsRollback)">Voltar versão</button>
             </div>
@@ -1186,6 +1187,20 @@
       <div class="btn-row">
         <button class="btn" style="flex:1" onclick="resolveConfirm(false)">Cancelar</button>
         <button class="btn primary" id="confirmOkBtn" style="flex:1" onclick="resolveConfirm(true)">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SUDO PASSWORD MODAL (para ações administrativas pelo painel) -->
+  <div id="sudoBackdrop" class="backdrop" style="z-index:95" onclick="if(event.target===this) resolveSudoModal(null)">
+    <div class="modal" style="max-width:390px">
+      <div class="sheet-handle"></div>
+      <h2 class="card-title" style="margin-bottom:6px" id="sudoTitle">Autenticação do sistema</h2>
+      <p class="card-sub" style="font-size:.88rem;color:var(--text-2);margin-bottom:14px" id="sudoMsg">Digite sua senha sudo para continuar sem precisar do terminal.</p>
+      <input id="sudoPasswordInput" type="password" placeholder="Senha do host Linux" autocomplete="current-password" style="width:100%;margin-bottom:14px" onkeydown="if(event.key==='Enter') resolveSudoModal(document.getElementById('sudoPasswordInput').value); else if(event.key==='Escape') resolveSudoModal(null);">
+      <div class="btn-row">
+        <button class="btn" style="flex:1" onclick="resolveSudoModal(null)">Cancelar</button>
+        <button class="btn primary" style="flex:1" onclick="resolveSudoModal(document.getElementById('sudoPasswordInput').value)">Autorizar</button>
       </div>
     </div>
   </div>
