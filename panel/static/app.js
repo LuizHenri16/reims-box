@@ -38,6 +38,38 @@ function resolveConfirm(val) {
   if (_confirmRes) { _confirmRes(Boolean(val)); _confirmRes = null; }
 }
 
+let _sudoRes = null;
+async function askSudoPassword(title = 'Autenticação do sistema', msg = 'Digite sua senha sudo para continuar pelo painel.') {
+  try {
+    const r = await fetch('/api/system/sudo-status');
+    if (r.ok) {
+      const d = await r.json();
+      if (!d.needs_password) return '';
+    }
+  } catch (e) { /* fallback: pede senha */ }
+  const titleEl = document.getElementById('sudoTitle');
+  const msgEl = document.getElementById('sudoMsg');
+  const inp = document.getElementById('sudoPasswordInput');
+  const bd = document.getElementById('sudoBackdrop');
+  if (!bd || !inp) return '';
+  if (titleEl) titleEl.textContent = title;
+  if (msgEl) msgEl.textContent = msg;
+  inp.value = '';
+  bd.classList.add('open');
+  setTimeout(() => inp.focus(), 60);
+  return new Promise(res => { _sudoRes = res; });
+}
+function resolveSudoModal(val) {
+  const bd = document.getElementById('sudoBackdrop');
+  const inp = document.getElementById('sudoPasswordInput');
+  if (bd) bd.classList.remove('open');
+  if (inp) inp.value = '';
+  if (_sudoRes) {
+    _sudoRes(val === null ? null : String(val || ''));
+    _sudoRes = null;
+  }
+}
+
 async function withLoading(btn, fn) {
   if (btn && btn.classList) btn.classList.add('is-loading');
   try { return await fn(); }
@@ -554,10 +586,13 @@ async function copyText(text, okMsg = 'Copiado!') {
 
 async function runHostRepair() {
   if (!(await askConfirm('Reaplicar tudo no host (sysctl, zram, áudio PipeWire, monitor, Wi-Fi/NetworkManager, GRUB e permissões)?', false, 'Reparar tudo'))) return;
+  const sudoPassword = await askSudoPassword('Autorizar reparo', 'Digite sua senha sudo para reaplicar as configurações do host pelo painel.');
+  if (sudoPassword === null) return;
+  const payload = sudoPassword ? { sudo_password: sudoPassword } : {};
   const r = await fetch('/api/system/repair', {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({})
+    body: JSON.stringify(payload)
   });
   const d = await r.json();
   if (!r.ok) {
@@ -565,6 +600,26 @@ async function runHostRepair() {
     return;
   }
   toast(d.message || 'Reparo iniciado!');
+  switchTab('logs');
+  refresh();
+}
+
+async function runApplyTuning() {
+  if (!(await askConfirm('Aplicar otimizações seguras de kernel/zram/Vulkan no host agora?', false, 'Aplicar tuning'))) return;
+  const sudoPassword = await askSudoPassword('Autorizar tuning', 'Digite sua senha sudo para aplicar os ajustes de kernel e zram.');
+  if (sudoPassword === null) return;
+  const payload = sudoPassword ? { sudo_password: sudoPassword } : {};
+  const r = await fetch('/api/system/apply-tuning', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(payload)
+  });
+  const d = await r.json();
+  if (!r.ok) {
+    toast(d.error || 'Erro ao aplicar tuning', 'err');
+    return;
+  }
+  toast(d.message || 'Tuning iniciado!');
   switchTab('logs');
   refresh();
 }

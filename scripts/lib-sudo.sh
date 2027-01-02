@@ -17,6 +17,8 @@ reims_has_sudo_nopasswd() {
 reims_sudo() {
   if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
     "$@"
+  elif [[ -n "${SUDO_ASKPASS:-}" && -x "${SUDO_ASKPASS}" ]]; then
+    sudo -A "$@"
   elif [[ ! -t 0 ]] && ! sudo -n true >/dev/null 2>&1; then
     sudo -n "$@"
   else
@@ -27,6 +29,13 @@ reims_sudo() {
 reims_ensure_sudo() {
   if [[ "${EUID:-$(id -u)}" -eq 0 ]] || sudo -n true >/dev/null 2>&1; then
     return 0
+  fi
+  if [[ -n "${SUDO_ASKPASS:-}" && -x "${SUDO_ASKPASS}" ]]; then
+    if sudo -A -v >/dev/null 2>&1; then
+      return 0
+    fi
+    echo "ERRO: falha na autenticacao sudo via SUDO_ASKPASS." >&2
+    return 1
   fi
   if [[ -t 0 ]]; then
     echo "==> Autenticacao sudo necessaria (solicitada uma unica vez):"
