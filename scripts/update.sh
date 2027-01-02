@@ -111,6 +111,31 @@ if [[ "${DO_ROLLBACK}" -eq 1 ]]; then
   exit 0
 fi
 
+activate_reims_binary() {
+  local mode="$1"
+  local prebuilt_bin="${REIMS_PREBUILT_DIR}/bin/reims-ctl"
+  local cargo_bin="${HOME}/.cargo/bin/reims-ctl"
+
+  case "${mode}" in
+    stable|nightly)
+      if [[ -x "${prebuilt_bin}" && -d "${HOME}/.cargo/bin" ]]; then
+        if [[ -e "${cargo_bin}" && ! -L "${cargo_bin}" ]]; then
+          local bak="${cargo_bin}.source.bak"
+          mv -f "${cargo_bin}" "${bak}"
+          echo " -> Backup do binario source antigo salvo em ${bak}"
+        fi
+        ln -sf "${prebuilt_bin}" "${cargo_bin}"
+        echo " -> Ativado pre-compilado (${mode}) em ${cargo_bin} -> ${prebuilt_bin}"
+      fi
+      ;;
+    source)
+      if [[ -L "${cargo_bin}" ]]; then
+        rm -f "${cargo_bin}"
+      fi
+      ;;
+  esac
+}
+
 update_reims_ctl() {
   local mode="$1"
   if [[ "${mode}" == "auto" ]]; then
@@ -135,6 +160,7 @@ update_reims_ctl() {
       else
         curl -fsSL "${REIMS_GET_URL}" | sh -s -- --channel "${mode}"
       fi
+      activate_reims_binary "${mode}"
       ;;
     source)
       echo "==> Compilando reims-ctl direto no host (${REIMS_SRC})..."
@@ -146,6 +172,7 @@ update_reims_ctl() {
         mkdir -p "$(dirname "${REIMS_SRC}")"
         git clone --depth 1 "${REIMS_REPO}" "${REIMS_SRC}"
       fi
+      activate_reims_binary "source"
       if [[ -x "${REIMS_SRC}/scripts/install-ctl.sh" ]]; then
         (cd "${REIMS_SRC}" && ./scripts/install-ctl.sh --yes --update)
       else
@@ -154,6 +181,13 @@ update_reims_ctl() {
       fi
       ;;
   esac
+
+  local active_bin
+  active_bin="$(command -v reims-ctl 2>/dev/null || true)"
+  if [[ -n "${active_bin}" ]]; then
+    echo " -> Binario ativo: ${active_bin}"
+    "${active_bin}" --version || true
+  fi
 }
 
 if [[ "${REIMS_ONLY}" -eq 1 ]]; then

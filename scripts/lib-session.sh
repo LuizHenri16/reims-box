@@ -2,7 +2,7 @@
 # Funcoes compartilhadas de sessao Wayland/GPU (Sway primario, fallback labwc).
 
 reims_setup_session_env() {
-  export PATH="${HOME}/.cargo/bin:${PATH}"
+  export PATH="${HOME}/reims-ctl/bin:${HOME}/.cargo/bin:${PATH}"
   export XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
   export XCURSOR_THEME="${XCURSOR_THEME:-default}"
   # Permite Sway em NVIDIA (sem barra swaynag) e fallback software se necessario
